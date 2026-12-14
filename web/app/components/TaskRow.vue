@@ -2,7 +2,8 @@
 import type { Member, Status, Task } from '~/utils/types'
 
 // One task line. "today" shows the project chip; "project" shows status, who assigned it, and the assignee.
-const props = defineProps<{ task: Task; variant: 'today' | 'project'; members?: Member[]; status?: Status; hideStatus?: boolean }>()
+// waitingOn: titles of its blockers that aren't done yet.
+const props = defineProps<{ task: Task; variant: 'today' | 'project'; members?: Member[]; status?: Status; hideStatus?: boolean; waitingOn?: string[] }>()
 const emit = defineEmits<{ toggle: [Task]; open: [Task] }>()
 const { me } = useSession()
 const { colorOf, pathOf } = useWorkspace()
@@ -20,6 +21,12 @@ const due = computed(() => {
 const nameIn = (id: string | null) => (id === me.value?.id ? 'you' : props.members?.find((m) => m.user_id === id)?.name.split(' ')[0] ?? 'someone')
 const assignee = computed(() => props.members?.find((m) => m.user_id === props.task.assignee_id))
 const assigner = computed(() => (props.task.assigner_id ? nameIn(props.task.assigner_id) : ''))
+const docCount = computed(() => props.task.note_ids.length + props.task.file_ids.length)
+const waiting = computed(() => {
+  const w = props.waitingOn ?? []
+  if (!w.length || props.task.done) return ''
+  return `Waiting on "${w[0]}"${w.length > 1 ? ` +${w.length - 1}` : ''}`
+})
 </script>
 
 <template>
@@ -30,6 +37,8 @@ const assigner = computed(() => (props.task.assigner_id ? nameIn(props.task.assi
       <span v-if="variant === 'project'" class="sub">
         <span v-if="status && !hideStatus" class="st"><span class="dot dot-sm" :style="{ background: status.color }" />{{ status.name }}</span>
         <span v-if="assigner">Assigned by {{ assigner }}</span>
+        <span v-if="docCount" class="clip" :title="plural(docCount, 'file')"><Icon name="paperclip" :size="12" />{{ plural(docCount, 'file') }}</span>
+        <span v-if="waiting" class="wait">{{ waiting }}</span>
         <span v-if="due" class="mobile-only" :class="{ warn: overdue }">{{ due }}</span>
       </span>
       <span v-else class="sub mobile-only" :class="{ warn: overdue }">{{ pathOf(task.project_id) }}<template v-if="task.due_date">, {{ due.toLowerCase() }}</template></span>
@@ -56,6 +65,8 @@ const assigner = computed(() => (props.task.assigner_id ? nameIn(props.task.assi
 .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; line-height: 17px; color: var(--muted); }
 .sub .warn, .sub.warn { color: var(--warn-text); }
 .st { display: inline-flex; align-items: center; gap: 5px; }
+.clip { display: inline-flex; align-items: center; gap: 3px; }
+.wait { padding: 0 6px; border-radius: 4px; background: var(--warn-bg); color: var(--warn-text); }
 .pchip { flex: none; margin-left: 8px; }
 .due { flex: none; min-width: 48px; text-align: right; font-size: 13px; color: var(--muted); }
 .due.warn { color: var(--warn-text); }

@@ -117,6 +117,8 @@ const unread = computed(() => items.value.filter((n) => !n.read).length)
 .tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 4px; font-weight: 600; background: var(--chip); color: var(--chip-text); }
 .tag.warn { background: var(--warn-bg); color: var(--warn-text); }
 .tag.accent { background: var(--accent-soft-border); color: var(--accent-text); }
+.tag.ok { background: rgba(21, 128, 61, 0.12); color: #15803d; }
+:root[data-theme='dark'] .tag.ok { color: #4ade80; }
 .open { flex: none; margin-top: 8px; font-size: 15px; }
 .tick { flex: none; width: 30px; height: 30px; display: grid; place-items: center; margin-top: 3px; color: var(--muted); border-radius: 6px; }
 button.tick:hover { background: var(--chip); color: var(--text); }

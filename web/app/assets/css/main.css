@@ -238,3 +238,12 @@ option, optgroup { background: var(--surface); color: var(--text); }
   .desktop-only { display: none !important; }
   .main { padding: 20px 17px 120px; }
 }
+
+/* Document type badge: PDF, IMG (uploads) and MD (notes). */
+.kind { display: inline-grid; place-items: center; min-width: 30px; height: 20px; padding: 0 5px; border-radius: 5px; font-size: 10px; font-weight: 700; letter-spacing: 0.02em; }
+.kind.PDF { background: #fee2e2; color: #b91c1c; }
+.kind.IMG { background: #dcfce7; color: #15803d; }
+.kind.MD { background: #e0e7ff; color: #4338ca; }
+:root[data-theme='dark'] .kind.PDF { background: rgba(185, 28, 28, 0.25); color: #fca5a5; }
+:root[data-theme='dark'] .kind.IMG { background: rgba(21, 128, 61, 0.25); color: #86efac; }
+:root[data-theme='dark'] .kind.MD { background: rgba(67, 56, 202, 0.3); color: #c7d2fe; }

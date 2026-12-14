@@ -2,6 +2,7 @@ package ucase
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"tast/internal/domain"
@@ -56,6 +57,12 @@ type TaskStore interface {
 	Delete(ctx context.Context, id string) error
 	ListByProject(ctx context.Context, projectID string) ([]domain.Task, error)
 	UnassignInProject(ctx context.Context, projectID, userID string) error
+	CountInRoot(ctx context.Context, table, projectID string, ids []string) (int, error)
+	WouldLoop(ctx context.Context, taskID string, blockers []string) (bool, error)
+	SetLinks(ctx context.Context, taskID string, blockers, notes, files *[]string) error
+	Unlink(ctx context.Context, taskID string) error
+	Waiting(ctx context.Context, taskID string) ([]domain.Task, error)
+	OpenBlockers(ctx context.Context, taskID string) (int, error)
 }
 
 type NoteStore interface {
@@ -64,6 +71,20 @@ type NoteStore interface {
 	Update(ctx context.Context, n domain.Note) (domain.Note, error)
 	Delete(ctx context.Context, id string) error
 	ListByProject(ctx context.Context, projectID string) ([]domain.Note, error)
+}
+
+type FileStore interface {
+	Create(ctx context.Context, f domain.File) (domain.File, error)
+	Get(ctx context.Context, id string) (domain.File, error)
+	Delete(ctx context.Context, id string) error
+	ListByProject(ctx context.Context, projectID string) ([]domain.File, error)
+}
+
+// ObjectStore keeps files' bytes (providers/storage).
+type ObjectStore interface {
+	Put(ctx context.Context, key string, r io.Reader, size int64, mime string) error
+	Get(ctx context.Context, key string) (io.ReadCloser, error)
+	Delete(ctx context.Context, key string) error
 }
 
 type StatusStore interface {

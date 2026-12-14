@@ -18,6 +18,7 @@ import (
 	"tast/internal/providers/google"
 	"tast/internal/providers/markdown"
 	"tast/internal/providers/ratelimit"
+	"tast/internal/providers/storage"
 	"tast/internal/repositories"
 	"tast/internal/ucase"
 )
@@ -70,6 +71,16 @@ func run(log *slog.Logger) error {
 	views := repositories.NewViewRepo(db)
 	statuses := repositories.NewStatusRepo(db)
 	notifications := repositories.NewNotificationRepo(db)
+	files := repositories.NewFileRepo(db)
+
+	var objects ucase.ObjectStore = storage.NewDisk(cfg.FilesDir)
+	if cfg.S3Enabled() {
+		s3, err := storage.NewS3(cfg.S3Endpoint, cfg.S3Region, cfg.S3Bucket, cfg.S3AccessKey, cfg.S3SecretKey)
+		if err != nil {
+			return err
+		}
+		objects = s3
+	}
 
 	var idp ucase.IdentityProvider
 	if cfg.GoogleEnabled() {
@@ -77,7 +88,8 @@ func run(log *slog.Logger) error {
 	}
 
 	authUcase := ucase.NewAuthUcase(users, sessions, idp)
-	projectUcase := ucase.NewProjectUcase(db, projects, members, tasks, statuses, activity, notifications)
+	fileUcase := ucase.NewFileUcase(db, files, members, activity, objects, log)
+	projectUcase := ucase.NewProjectUcase(db, projects, members, tasks, statuses, activity, notifications, files, fileUcase)
 	taskUcase := ucase.NewTaskUcase(db, tasks, members, statuses, activity, notifications)
 	noteUcase := ucase.NewNoteUcase(db, notes, members, activity, notifications, markdown.New())
 	viewUcase := ucase.NewViewUcase(views, members, activity, notifications)
@@ -96,6 +108,7 @@ func run(log *slog.Logger) error {
 		Notes:         handler.NewNoteHandler(log, noteUcase),
 		Views:         handler.NewViewHandler(log, viewUcase),
 		Export:        handler.NewExportHandler(log, exportUcase),
+		Files:         handler.NewFileHandler(log, fileUcase),
 	})
 
 	srv := &http.Server{

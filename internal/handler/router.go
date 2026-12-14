@@ -21,6 +21,7 @@ type Deps struct {
 	Notes         *NoteHandler
 	Views         *ViewHandler
 	Export        *ExportHandler
+	Files         *FileHandler
 }
 
 func NewRouter(d Deps) http.Handler {
@@ -61,6 +62,8 @@ func NewRouter(d Deps) http.Handler {
 	mux.Handle("DELETE /api/projects/{id}", auth(d.Projects.Delete))
 	mux.Handle("GET /api/projects/{id}/tasks", auth(d.Tasks.ListByProject))
 	mux.Handle("GET /api/projects/{id}/notes", auth(d.Notes.ListByProject))
+	mux.Handle("GET /api/projects/{id}/files", auth(d.Files.ListByProject))
+	mux.Handle("POST /api/projects/{id}/files", auth(d.Files.Upload))
 	mux.Handle("GET /api/projects/{id}/activity", auth(d.Projects.Activity))
 	mux.Handle("GET /api/projects/{id}/members", auth(d.Projects.Members))
 	mux.Handle("GET /api/projects/{id}/statuses", auth(d.Projects.Statuses))
@@ -82,6 +85,10 @@ func NewRouter(d Deps) http.Handler {
 	mux.Handle("GET /api/notes/{id}", auth(d.Notes.Get))
 	mux.Handle("PATCH /api/notes/{id}", auth(d.Notes.Update))
 	mux.Handle("DELETE /api/notes/{id}", auth(d.Notes.Delete))
+
+	// Files: uploaded PDFs and images, served to members only
+	mux.Handle("GET /api/files/{id}", auth(d.Files.Download))
+	mux.Handle("DELETE /api/files/{id}", auth(d.Files.Delete))
 
 	// Export and import
 	mux.Handle("GET /api/export", auth(d.Export.JSON))

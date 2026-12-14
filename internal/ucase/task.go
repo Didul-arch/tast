@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"tast/internal/consts"
 	"tast/internal/domain"
@@ -47,13 +48,20 @@ func (u *TaskUcase) Create(ctx context.Context, userID string, in domain.NewTask
 	if _, err := requireRole(ctx, u.members, *in.ProjectID, userID); err != nil {
 		return domain.Task{}, err
 	}
+	if err := checkDates(in.StartDate, in.DueDate); err != nil {
+		return domain.Task{}, err
+	}
+	links := taskLinks{blockers: &in.BlockedBy, notes: &in.NoteIDs, files: &in.FileIDs}
+	if err := u.checkLinks(ctx, *in.ProjectID, "", &links); err != nil {
+		return domain.Task{}, err
+	}
 	status, err := u.pickStatus(ctx, *in.ProjectID, in.StatusID, nil)
 	if err != nil {
 		return domain.Task{}, err
 	}
 	t := domain.Task{
 		ProjectID: in.ProjectID, CreatedBy: userID, Title: title, Description: desc,
-		StatusID: status.ID, DueDate: in.DueDate, IsToday: in.IsToday,
+		StatusID: status.ID, StartDate: in.StartDate, DueDate: in.DueDate, IsToday: in.IsToday,
 	}
 	if in.AssigneeID != nil {
 		if err := u.checkAssignee(ctx, *in.ProjectID, *in.AssigneeID); err != nil {
@@ -64,6 +72,12 @@ func (u *TaskUcase) Create(ctx context.Context, userID string, in domain.NewTask
 
 	err = u.tx.WithinTx(ctx, func(ctx context.Context) error {
 		if t, err = u.tasks.Create(ctx, t); err != nil {
+			return err
+		}
+		if err := u.tasks.SetLinks(ctx, t.ID, links.blockers, links.notes, links.files); err != nil {
+			return err
+		}
+		if t, err = u.tasks.Get(ctx, t.ID); err != nil {
 			return err
 		}
 		if err := record(ctx, u.activity, t.ProjectID, userID, consts.ActivityTaskCreated, taskDetail(t, status.Name, nil)); err != nil {
@@ -109,6 +123,7 @@ func (u *TaskUcase) Update(ctx context.Context, userID, id string, patch domain.
 			t.Description, changes = desc, append(changes, consts.FieldDesc)
 		}
 	}
+	movedRoot := false
 	if patch.ProjectID.Set && !eqPtr(patch.ProjectID.Value, t.ProjectID) {
 		if err := requireProject(patch.ProjectID.Value); err != nil {
 			return old, err
@@ -116,6 +131,11 @@ func (u *TaskUcase) Update(ctx context.Context, userID, id string, patch domain.
 		if _, err := requireRole(ctx, u.members, *patch.ProjectID.Value, userID); err != nil {
 			return old, err
 		}
+		n, err := u.tasks.CountInRoot(ctx, tableTasks, *patch.ProjectID.Value, []string{t.ID})
+		if err != nil {
+			return old, err
+		}
+		movedRoot = n == 0
 		t.ProjectID, changes = patch.ProjectID.Value, append(changes, consts.FieldProject)
 	}
 	// The status is re-checked whenever it or the project changes: statuses belong to the top-level project.
@@ -130,8 +150,14 @@ func (u *TaskUcase) Update(ctx context.Context, userID, id string, patch domain.
 	if status.ID != t.StatusID {
 		t.StatusID, changes = status.ID, append(changes, consts.FieldStatus)
 	}
+	if patch.StartDate.Set && !eqPtr(patch.StartDate.Value, t.StartDate) {
+		t.StartDate, changes = patch.StartDate.Value, append(changes, consts.FieldStart)
+	}
 	if patch.DueDate.Set && !eqPtr(patch.DueDate.Value, t.DueDate) {
 		t.DueDate, changes = patch.DueDate.Value, append(changes, consts.FieldDueDate)
+	}
+	if err := checkDates(t.StartDate, t.DueDate); err != nil {
+		return old, err
 	}
 	if patch.IsToday != nil && *patch.IsToday != t.IsToday {
 		t.IsToday, changes = *patch.IsToday, append(changes, consts.FieldIsToday)
@@ -154,16 +180,52 @@ func (u *TaskUcase) Update(ctx context.Context, userID, id string, patch domain.
 			t.AssignerID = &userID // rule 6: whoever sets the assignee is the assigner
 		}
 	}
+
+	// Links: lists in the patch replace the saved ones. A move to another top-level project
+	// drops every link, since blockers and documents must stay inside one project.
+	links := taskLinks{blockers: patch.BlockedBy, notes: patch.NoteIDs, files: patch.FileIDs}
+	if err := u.checkLinks(ctx, *t.ProjectID, t.ID, &links); err != nil {
+		return old, err
+	}
+	if links.blockers != nil && !sameSet(*links.blockers, old.BlockedBy) {
+		changes = append(changes, consts.FieldBlocked)
+	}
+	newDocs := 0
+	if links.notes != nil {
+		newDocs += len(added(old.NoteIDs, *links.notes))
+	}
+	if links.files != nil {
+		newDocs += len(added(old.FileIDs, *links.files))
+	}
+	docsChanged := (links.notes != nil && !sameSet(*links.notes, old.NoteIDs)) || (links.files != nil && !sameSet(*links.files, old.FileIDs))
+	if docsChanged {
+		changes = append(changes, consts.FieldDocs)
+	}
+	if movedRoot && !contains(changes, consts.FieldBlocked) && len(old.BlockedBy) > 0 {
+		changes = append(changes, consts.FieldBlocked)
+	}
 	if len(changes) == 0 {
 		return t, nil
 	}
 
 	action := consts.ActivityTaskUpdated
-	if status.IsDone && !old.Done {
+	finished := status.IsDone && !old.Done
+	if finished {
 		action = consts.ActivityTaskCompleted
 	}
 	err = u.tx.WithinTx(ctx, func(ctx context.Context) error {
-		if t, err = u.tasks.Update(ctx, t); err != nil {
+		if _, err := u.tasks.Update(ctx, t); err != nil {
+			return err
+		}
+		if movedRoot {
+			if err := u.tasks.Unlink(ctx, t.ID); err != nil {
+				return err
+			}
+		}
+		if err := u.tasks.SetLinks(ctx, t.ID, links.blockers, links.notes, links.files); err != nil {
+			return err
+		}
+		if t, err = u.tasks.Get(ctx, t.ID); err != nil {
 			return err
 		}
 		detail := taskDetail(t, status.Name, changes)
@@ -175,18 +237,78 @@ func (u *TaskUcase) Update(ctx context.Context, userID, id string, patch domain.
 				return err
 			}
 		}
-		if !eqPtr(old.AssigneeID, t.AssigneeID) {
-			return u.notifyAssigned(ctx, t, userID)
-		}
-		if !eqPtr(old.DueDate, t.DueDate) && t.AssigneeID != nil {
-			return notify(ctx, u.notes, domain.NewNotification{
-				UserID: *t.AssigneeID, Kind: consts.NotifyDeadlineChanged, ActorID: userID, ProjectID: *t.ProjectID,
-				TaskID: &t.ID, Detail: map[string]any{consts.DetailTitle: t.Title, consts.DetailDueDate: t.DueDate},
-			})
-		}
-		return nil
+		return u.notifyChanges(ctx, old, t, userID, finished, newDocs)
 	})
 	return t, err
+}
+
+// notifyChanges tells people what an update means for them: a new assignee, a moved deadline
+// (to the assignee, and to whoever waits on this task), the last blocker done, documents linked.
+func (u *TaskUcase) notifyChanges(ctx context.Context, old, t domain.Task, actorID string, finished bool, newDocs int) error {
+	if !eqPtr(old.AssigneeID, t.AssigneeID) {
+		if err := u.notifyAssigned(ctx, t, actorID); err != nil {
+			return err
+		}
+	} else if t.AssigneeID != nil {
+		if !eqPtr(old.DueDate, t.DueDate) {
+			if err := notify(ctx, u.notes, domain.NewNotification{
+				UserID: *t.AssigneeID, Kind: consts.NotifyDeadlineChanged, ActorID: actorID, ProjectID: *t.ProjectID,
+				TaskID: &t.ID, Detail: map[string]any{consts.DetailTitle: t.Title, consts.DetailDueDate: t.DueDate},
+			}); err != nil {
+				return err
+			}
+		}
+		if newDocs > 0 {
+			if err := notify(ctx, u.notes, domain.NewNotification{
+				UserID: *t.AssigneeID, Kind: consts.NotifyFileLinked, ActorID: actorID, ProjectID: *t.ProjectID,
+				TaskID: &t.ID, Detail: map[string]any{consts.DetailTitle: t.Title, consts.DetailCount: newDocs},
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	deadlineMoved := !eqPtr(old.DueDate, t.DueDate)
+	if !finished && !deadlineMoved {
+		return nil
+	}
+	waiting, err := u.tasks.Waiting(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	for _, w := range waiting {
+		if w.AssigneeID == nil || w.Done {
+			continue
+		}
+		if deadlineMoved && !eqPtr(w.AssigneeID, t.AssigneeID) { // the assignee already heard above
+			if err := notify(ctx, u.notes, domain.NewNotification{
+				UserID: *w.AssigneeID, Kind: consts.NotifyDeadlineChanged, ActorID: actorID, ProjectID: *t.ProjectID,
+				TaskID: &t.ID, Detail: map[string]any{consts.DetailTitle: t.Title, consts.DetailDueDate: t.DueDate, consts.DetailWaiting: w.Title},
+			}); err != nil {
+				return err
+			}
+		}
+		if finished {
+			if err := u.notifyIfReady(ctx, w, actorID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// notifyIfReady sends Ready to start when none of w's blockers is open any more.
+func (u *TaskUcase) notifyIfReady(ctx context.Context, w domain.Task, actorID string) error {
+	if w.AssigneeID == nil || w.Done {
+		return nil
+	}
+	open, err := u.tasks.OpenBlockers(ctx, w.ID)
+	if err != nil || open > 0 {
+		return err
+	}
+	return notify(ctx, u.notes, domain.NewNotification{
+		UserID: *w.AssigneeID, Kind: consts.NotifyReadyToStart, ActorID: actorID, ProjectID: *w.ProjectID,
+		TaskID: &w.ID, Detail: map[string]any{consts.DetailTitle: w.Title, consts.DetailDueDate: w.DueDate},
+	})
 }
 
 func (u *TaskUcase) Delete(ctx context.Context, userID, id string) error {
@@ -195,11 +317,115 @@ func (u *TaskUcase) Delete(ctx context.Context, userID, id string) error {
 		return err
 	}
 	return u.tx.WithinTx(ctx, func(ctx context.Context) error {
+		waiting, err := u.tasks.Waiting(ctx, id)
+		if err != nil {
+			return err
+		}
 		if err := u.tasks.Delete(ctx, id); err != nil {
 			return err
 		}
-		return record(ctx, u.activity, t.ProjectID, userID, consts.ActivityTaskDeleted, taskDetail(t, "", nil))
+		if err := record(ctx, u.activity, t.ProjectID, userID, consts.ActivityTaskDeleted, taskDetail(t, "", nil)); err != nil {
+			return err
+		}
+		if t.Done {
+			return nil // waiting tasks already heard when it was finished
+		}
+		for _, w := range waiting { // deleting an open blocker can leave them free to start
+			if err := u.notifyIfReady(ctx, w, userID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+}
+
+const (
+	tableTasks = "tasks"
+	tableNotes = "notes"
+	tableFiles = "files"
+)
+
+// taskLinks are the lists a create or patch sends; nil means "keep what is saved".
+type taskLinks struct{ blockers, notes, files *[]string }
+
+// checkLinks de-duplicates the lists and refuses ones that are too long, point outside the
+// task's top-level project, make the task wait on itself, or close a loop.
+func (u *TaskUcase) checkLinks(ctx context.Context, projectID, taskID string, l *taskLinks) error {
+	for _, c := range []struct {
+		ids   *[]string
+		table string
+		max   int
+		field string
+	}{
+		{l.blockers, tableTasks, consts.MaxBlockers, consts.FieldBlocked},
+		{l.notes, tableNotes, consts.MaxTaskDocs, consts.FieldDocs},
+		{l.files, tableFiles, consts.MaxTaskDocs, consts.FieldDocs},
+	} {
+		if c.ids == nil {
+			continue
+		}
+		*c.ids = dedupe(*c.ids)
+		if len(*c.ids) == 0 {
+			continue
+		}
+		if len(*c.ids) > c.max {
+			return fmt.Errorf("%w: at most %d %s", consts.ErrInvalidInput, c.max, c.field)
+		}
+		n, err := u.tasks.CountInRoot(ctx, c.table, projectID, *c.ids)
+		if err != nil {
+			return err
+		}
+		if n != len(*c.ids) {
+			return fmt.Errorf("%w: %s must be in this project", consts.ErrInvalidInput, c.field)
+		}
+	}
+	if l.blockers == nil || len(*l.blockers) == 0 || taskID == "" {
+		return nil // a new task has nothing waiting on it yet, so it can't close a loop
+	}
+	if contains(*l.blockers, taskID) {
+		return fmt.Errorf("%w: a task can't wait for itself", consts.ErrInvalidInput)
+	}
+	loop, err := u.tasks.WouldLoop(ctx, taskID, *l.blockers)
+	if err != nil {
+		return err
+	}
+	if loop {
+		return fmt.Errorf("%w: that would make tasks wait for each other in a loop", consts.ErrInvalidInput)
+	}
+	return nil
+}
+
+// checkDates: a task can't start after its deadline.
+func checkDates(start, due *domain.Date) error {
+	if start != nil && due != nil && start.After(due.Time) {
+		return fmt.Errorf("%w: the start date is after the deadline", consts.ErrInvalidInput)
+	}
+	return nil
+}
+
+func dedupe(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id != "" && !contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func contains(list []string, s string) bool { return slices.Contains(list, s) }
+
+func sameSet(a, b []string) bool { return len(a) == len(b) && len(added(a, b)) == 0 }
+
+// added returns the items of now that were not in before.
+func added(before, now []string) []string {
+	var out []string
+	for _, id := range now {
+		if !contains(before, id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // pickStatus returns the status to save for a task in projectID. want is kept when it belongs to the
