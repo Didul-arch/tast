@@ -1,0 +1,8 @@
+# Build context of the API image (deployment/Dockerfile) is the repo root: only Go code goes in.
+.git
+.github
+.env
+.env.*
+web
+docs
+*.md

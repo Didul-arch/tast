@@ -1,0 +1,36 @@
+# ---- Secrets: one real env file per machine, only the template is tracked ----
+.env
+.env.*
+!.env.example
+
+# ---- Go ----
+/server
+/bin/
+*.test
+*.out
+coverage.*
+
+# ---- Web (Nuxt) ----
+node_modules/
+web/.nuxt/
+web/.output/
+web/.data/
+web/.nitro/
+web/.cache/
+*.tsbuildinfo
+
+# ---- Docs kept locally but not versioned (superseded drafts) ----
+docs/archive/
+
+# ---- Editors and OS ----
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+
+# ---- Logs ----
+*.log
+npm-debug.log*
+pnpm-debug.log*
