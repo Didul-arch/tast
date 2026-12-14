@@ -45,6 +45,11 @@ services:
       TRUST_PROXY: "true" # only the web service reaches it from outside localhost
     ports:
       - "127.0.0.1:${APP_PORT}:8080" # browsers go through web; this is for curl and debugging
+    networks:
+      default:
+        # A name no other stack uses: web may also join a shared proxy network
+        # (as on the VPS), where a plain "app" can resolve to another project's container.
+        aliases: [tast-api]
     depends_on:
       db:
         condition: service_healthy
@@ -57,7 +62,7 @@ services:
       context: web
       dockerfile: ../deployment/web.Dockerfile
     environment:
-      NUXT_API_ORIGIN: http://app:8080
+      NUXT_API_ORIGIN: http://tast-api:8080
       NUXT_PUBLIC_APP_ENV: ${APP_ENV}
     ports:
       - "${WEB_PORT:-3000}:3000"
