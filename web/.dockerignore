@@ -1,0 +1,7 @@
+# Build context of the web image (deployment/web.Dockerfile) is web/: the image installs its own deps.
+node_modules
+.nuxt
+.output
+.data
+.env
+.env.*
