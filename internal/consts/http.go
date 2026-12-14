@@ -9,6 +9,7 @@ const (
 	WriteTimeout      = 30 * time.Second
 	IdleTimeout       = 60 * time.Second
 	ShutdownTimeout   = 10 * time.Second
+	FileTransferTime  = 5 * time.Minute // an upload or download of one file may take this long
 	DBConnectTimeout  = 10 * time.Second
 	HTTPClientTimeout = 10 * time.Second
 )
@@ -50,6 +51,9 @@ const (
 	HeaderContentDisposition = "Content-Disposition"
 	ContentTypeJSON          = "application/json"
 	ContentTypeZip           = "application/zip"
+	HeaderNoSniff            = "X-Content-Type-Options"
+	HeaderCacheControl       = "Cache-Control"
+	HeaderContentLength      = "Content-Length"
 )
 
 // Path, query and form parameter names.

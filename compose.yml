@@ -43,6 +43,13 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-}
       TRUST_PROXY: "true" # only the web service reaches it from outside localhost
+      # Uploaded files: S3-compatible storage. Without it (dev only) they go to a throwaway folder.
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-garage}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      FILES_DIR: /tmp/tast-files
     ports:
       - "127.0.0.1:${APP_PORT}:8080" # browsers go through web; this is for curl and debugging
     networks:

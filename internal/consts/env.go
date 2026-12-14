@@ -23,3 +23,15 @@ const (
 	EnvRedisURL   = "REDIS_URL"
 	EnvTrustProxy = "TRUST_PROXY" // "true" when only the web server can reach the API
 )
+
+// File storage: S3-compatible object storage. Without a bucket, dev keeps files on disk in FILES_DIR.
+const (
+	EnvS3Endpoint   = "S3_ENDPOINT"
+	EnvS3Region     = "S3_REGION"
+	EnvS3Bucket     = "S3_BUCKET"
+	EnvS3AccessKey  = "S3_ACCESS_KEY"
+	EnvS3SecretKey  = "S3_SECRET_KEY"
+	EnvFilesDir     = "FILES_DIR"
+	DefaultS3Region = "garage"
+	DefaultFilesDir = "data/files"
+)

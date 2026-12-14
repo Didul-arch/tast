@@ -17,12 +17,19 @@ type ProjectUcase struct {
 	statuses StatusStore
 	activity ActivityStore
 	notes    NotificationStore
+	files    FileStore
+	cleaner  FileCleaner
+}
+
+// FileCleaner removes stored bytes once their rows are gone (FileUcase).
+type FileCleaner interface {
+	RemoveObjects(ctx context.Context, files []domain.File)
 }
 
 func NewProjectUcase(tx TxRunner, projects ProjectStore, members MemberStore, tasks TaskStore, statuses StatusStore,
-	activity ActivityStore, notifications NotificationStore) *ProjectUcase {
+	activity ActivityStore, notifications NotificationStore, files FileStore, cleaner FileCleaner) *ProjectUcase {
 	return &ProjectUcase{tx: tx, projects: projects, members: members, tasks: tasks, statuses: statuses,
-		activity: activity, notes: notifications}
+		activity: activity, notes: notifications, files: files, cleaner: cleaner}
 }
 
 var statusColor = regexp.MustCompile(consts.StatusColorPattern)
@@ -124,7 +131,15 @@ func (u *ProjectUcase) Delete(ctx context.Context, userID, id string) error {
 	if err := requireOwner(ctx, u.members, id, userID); err != nil {
 		return err
 	}
-	return u.projects.Delete(ctx, id)
+	files, err := u.files.ListByProject(ctx, id) // its sub-projects' files go with it too
+	if err != nil {
+		return err
+	}
+	if err := u.projects.Delete(ctx, id); err != nil {
+		return err
+	}
+	u.cleaner.RemoveObjects(ctx, files)
+	return nil
 }
 
 func (u *ProjectUcase) Members(ctx context.Context, userID, id string) ([]domain.Member, error) {

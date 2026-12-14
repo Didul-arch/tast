@@ -10,6 +10,9 @@
 *.out
 coverage.*
 
+# Uploaded files kept on disk by a dev API run without S3 (FILES_DIR)
+/data/
+
 # ---- Web (Nuxt) ----
 node_modules/
 web/.nuxt/
