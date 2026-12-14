@@ -2,6 +2,7 @@ package ucase
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -94,5 +95,24 @@ func TestPickStatus(t *testing.T) {
 		if err != nil || got.ID != c.out {
 			t.Errorf("pickStatus(%q, %v) = %q, %v; want %q", c.want, c.done, got.ID, err, c.out)
 		}
+	}
+}
+
+func TestLinkHelpers(t *testing.T) {
+	if got := dedupe([]string{"a", "", "b", "a"}); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("dedupe = %v", got)
+	}
+	if got := added([]string{"a"}, []string{"a", "b"}); !slices.Equal(got, []string{"b"}) {
+		t.Errorf("added = %v", got)
+	}
+	if !sameSet([]string{"a", "b"}, []string{"b", "a"}) || sameSet([]string{"a"}, []string{"a", "b"}) {
+		t.Error("sameSet")
+	}
+	d := func(s string) *domain.Date { v, _ := domain.ParseDate(s); return &v }
+	if checkDates(d("2026-12-10"), d("2026-12-09")) == nil {
+		t.Error("start after deadline must be refused")
+	}
+	if checkDates(d("2026-12-09"), d("2026-12-09")) != nil || checkDates(nil, d("2026-12-09")) != nil {
+		t.Error("same day or no start must be fine")
 	}
 }

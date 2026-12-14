@@ -30,6 +30,8 @@ const (
 	NotifyMemberJoined    = "member_joined"    // someone joined your project from the invite link
 	NotifyRemoved         = "removed"          // you were removed from a project
 	NotifyNoteEdited      = "note_edited"      // someone edited a note you wrote
+	NotifyReadyToStart    = "ready_to_start"   // the last task yours waited for is done
+	NotifyFileLinked      = "file_linked"      // someone linked documents to your task
 )
 
 // Membership roles.
@@ -62,6 +64,8 @@ const (
 	ActivityNoteCreated    = "note.created"
 	ActivityNoteUpdated    = "note.updated"
 	ActivityNoteDeleted    = "note.deleted"
+	ActivityFileUploaded   = "file.uploaded"
+	ActivityFileDeleted    = "file.deleted"
 )
 
 // Activity detail keys.
@@ -74,6 +78,10 @@ const (
 	DetailStatus  = "status"
 	DetailAssign  = "assignee_id"
 	DetailDueDate = "due_date"
+	DetailWaiting = "waiting" // deadline_changed on a task the recipient's task waits for
+	DetailCount   = "count"
+	DetailFileID  = "file_id"
+	DetailName    = "name"
 )
 
 // Field names used in validation messages and change lists.
@@ -88,6 +96,10 @@ const (
 	FieldTitle    = "title"
 	FieldBody     = "body"
 	FieldDueDate  = "due_date"
+	FieldStart    = "start_date"
+	FieldBlocked  = "blocked_by"
+	FieldDocs     = "documents"
+	FieldFile     = "file"
 	FieldIsToday  = "is_today"
 	FieldAssignee = "assignee_id"
 	FieldProject  = "project_id"
@@ -106,6 +118,10 @@ const (
 	TaskTitleMaxLen   = 500
 	NoteTitleMaxLen   = 200
 	NoteBodyMaxBytes  = 512 << 10 // 512 KiB
+	MaxBlockers       = 20
+	MaxTaskDocs       = 30
+	FileMaxBytes      = 20 << 20 // 20 MiB, per file
+	FileNameMaxLen    = 200
 	UserNameMaxLen    = 100
 	SearchQueryMaxLen = 100
 	SearchLimit       = 50
