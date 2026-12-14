@@ -18,9 +18,11 @@ export interface Member { user_id: ID; name: string; email: string; role: Role; 
 export interface Status { id: ID; project_id: ID; name: string; color: string; position: number; is_done: boolean }
 export interface Task {
   id: ID; project_id: ID; created_by: ID; assignee_id: ID | null; assigner_id: ID | null; title: string
-  description: string | null; status_id: ID; done: boolean; due_date: DateStr | null; is_today: boolean
-  created_at: string; updated_at: string
+  description: string | null; status_id: ID; done: boolean; start_date: DateStr | null; due_date: DateStr | null
+  is_today: boolean; blocked_by: ID[]; note_ids: ID[]; file_ids: ID[]; created_at: string; updated_at: string
 }
+/** An uploaded PDF or image; open it at /api/files/{id}. */
+export interface FileDoc { id: ID; project_id: ID; uploader_id: ID | null; name: string; mime: string; size: number; created_at: string }
 export interface Note {
   id: ID; project_id: ID; author_id: ID; title: string; body: string; body_html?: string
   created_at: string; updated_at: string
@@ -35,11 +37,11 @@ export interface DashboardCard extends Project {
   days_left: number | null; last_activity_at: string | null; days_since_activity: number | null
   stalled: boolean; members: Member[]; sub_projects: number
 }
-export type NotificationKind = 'assigned' | 'deadline_changed' | 'member_joined' | 'removed' | 'note_edited'
+export type NotificationKind = 'assigned' | 'deadline_changed' | 'member_joined' | 'removed' | 'note_edited' | 'ready_to_start' | 'file_linked'
 export interface Notification {
   id: number; kind: NotificationKind; actor_id: ID | null; actor_name: string | null
   project_id: ID | null; project_path: string | null; task_id: ID | null; note_id: ID | null
-  detail: { title?: string; due_date?: DateStr | null }; read: boolean; created_at: string
+  detail: { title?: string; due_date?: DateStr | null; waiting?: string; count?: number }; read: boolean; created_at: string
 }
 export interface SearchResult { tasks: Task[]; notes: Note[] }
 export interface InviteInfo { project_name: string; owner_name: string }

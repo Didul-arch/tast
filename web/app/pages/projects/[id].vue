@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Activity, ID, Member, Note, ProjectDetail, Status, Task } from '~/utils/types'
+import type { Activity, FileDoc, ID, Member, Note, ProjectDetail, Status, Task } from '~/utils/types'
 
 // The project page, also used for each sub-project. A top-level project with sub-projects lists its
 // tasks grouped by sub-project; otherwise by status. List or board, with status and person filters.
@@ -9,7 +9,6 @@ const { me } = useSession()
 const { byId, childrenOf, refresh: refreshShell } = useWorkspace()
 const { cache } = useMembers()
 const { get: getStatuses, cache: statusCache } = useStatuses()
-const { show: showQuickAdd } = useQuickAdd()
 
 const { data: project, refresh: refreshProject, error } = await useAsyncData(`project-${id.value}`, () => api<ProjectDetail>(`/api/projects/${id.value}`))
 const rootId = computed<ID>(() => project.value?.parent_id ?? id.value)
@@ -18,14 +17,17 @@ const parent = computed(() => (project.value?.parent_id ? byId(project.value.par
 
 const { data: tasks, refresh: refreshTasks } = await useAsyncData(`tasks-${id.value}`, () => api<Task[]>(`/api/projects/${id.value}/tasks`), { default: () => [] })
 const { data: notes, refresh: refreshNotes } = await useAsyncData(`notes-${id.value}`, () => api<Note[]>(`/api/projects/${id.value}/notes`), { default: () => [] })
+const { data: files, refresh: refreshFiles } = await useAsyncData(`files-${id.value}`, () => api<FileDoc[]>(`/api/projects/${id.value}/files`), { default: () => [] })
 const { data: members, refresh: refreshMembers } = await useAsyncData(`members-${id.value}`, () => api<Member[]>(`/api/projects/${id.value}/members`), { default: () => [] })
 const { data: activity, refresh: refreshActivity } = await useAsyncData(`activity-${id.value}`, () => api<Activity[]>(`/api/projects/${id.value}/activity`, { query: { limit: 10 } }), { default: () => [] })
 watch(members, (m) => { cache.value[rootId.value] = m }, { immediate: true })
 const statuses = computed<Status[]>(() => statusCache.value[rootId.value] ?? [])
 watch(rootId, (r) => getStatuses(r), { immediate: true })
 const statusOf = (t: Task) => statuses.value.find((s) => s.id === t.status_id)
+// Titles of the blockers a task still waits for (blockers can sit in another sub-project).
+const waitingOn = (t: Task) => t.blocked_by.map((b) => tasks.value.find((x) => x.id === b)).filter((b) => b && !b.done).map((b) => b!.title)
 
-const refreshAll = () => Promise.all([refreshProject(), refreshTasks(), refreshNotes(), refreshMembers(), refreshActivity()])
+const refreshAll = () => Promise.all([refreshProject(), refreshTasks(), refreshNotes(), refreshFiles(), refreshMembers(), refreshActivity()])
 usePolling(refreshAll)
 
 // ---------- Progress (sub-projects' tasks included) ----------
@@ -35,7 +37,7 @@ const idleDays = computed(() => (activity.value[0] ? Math.floor((Date.now() - ne
 const stalled = computed(() => idleDays.value >= 7)
 
 // ---------- Filters ----------
-const view = ref<'list' | 'board'>('list')
+const view = ref<'list' | 'board' | 'gantt'>('list')
 const statusFilter = ref<ID>('')
 const person = ref<string>('anyone')
 const byPerson = computed(() => tasks.value.filter((t) => {
@@ -90,6 +92,13 @@ async function toggle(t: Task) {
   await api(`/api/tasks/${t.id}`, { method: 'PATCH', body: { done: !t.done } })
   await after()
 }
+async function setDates(t: Task, start: string | null, due: string | null) {
+  t.start_date = start // show the new bar right away
+  t.due_date = due
+  try {
+    await api(`/api/tasks/${t.id}`, { method: 'PATCH', body: { start_date: start, due_date: due } })
+  } finally { await after() }
+}
 async function moveTo(t: Task, statusId: ID) {
   t.status_id = statusId // show it in the new column right away
   await api(`/api/tasks/${t.id}`, { method: 'PATCH', body: { status_id: statusId } })
@@ -115,7 +124,6 @@ async function saveDesc() {
   await api(`/api/projects/${id.value}`, { method: 'PATCH', body: { description: desc.value.trim() || null } })
   await refreshProject()
 }
-const noteTitles = computed(() => notes.value.map((n) => n.title))
 const subSummary = (all: Task[]) => {
   const d = all.filter((t) => t.done).length
   return { done: d, total: all.length, pct: all.length ? Math.floor((d * 100) / all.length) : 0 }
@@ -173,6 +181,7 @@ const subSummary = (all: Task[]) => {
       <div class="segmented views desktop-only">
         <button type="button" :class="{ on: view === 'list' }" @click="view = 'list'"><Icon name="list" :size="16" />List</button>
         <button type="button" :class="{ on: view === 'board' }" @click="view = 'board'"><Icon name="board" :size="16" />Board</button>
+        <button type="button" :class="{ on: view === 'gantt' }" @click="view = 'gantt'"><Icon name="gantt" :size="16" />Gantt</button>
       </div>
       <div class="chips-row" role="tablist" aria-label="Status filter">
         <button v-for="c in chips" :key="c.id" type="button" class="fchip" :class="{ on: statusFilter === c.id }" @click="statusFilter = c.id">
@@ -194,9 +203,11 @@ const subSummary = (all: Task[]) => {
 
     <BoardView v-if="view === 'board'" class="desktop-only boardwrap" :tasks="visible" :statuses="statuses.filter((s) => !statusFilter || s.id === statusFilter)"
       :members="members" :show-project="children.length > 0" @open="(t) => (taskModal = { task: t })" @add="(s) => (taskModal = { statusId: s })" @move="moveTo" />
+    <GanttView v-if="view === 'gantt'" class="desktop-only boardwrap" :tasks="visible" :all-tasks="tasks" :statuses="statuses" :members="members"
+      :project="project" :children="children" @open="(t) => (taskModal = { task: t })" @dates="setDates" />
 
-    <div class="cols" :class="{ boardmode: view === 'board' }">
-      <section class="left" :class="{ 'm-hidden': tab !== 'tasks', 'd-hidden': view === 'board' }">
+    <div class="cols" :class="{ boardmode: view !== 'list' }">
+      <section class="left" :class="{ 'm-hidden': tab !== 'tasks', 'd-hidden': view !== 'list' }">
         <template v-for="g in groups" :key="g.key">
           <div class="ghead">
             <template v-if="groupedBySub">
@@ -214,7 +225,7 @@ const subSummary = (all: Task[]) => {
             <NuxtLink v-if="g.to" :to="g.to" class="link gopen">Open <Icon name="chevronRight" :size="14" /></NuxtLink>
           </div>
           <div v-if="g.items.length" class="list">
-            <TaskRow v-for="t in g.items" :key="t.id" :task="t" variant="project" :members="members" :status="statusOf(t)" :hide-status="!groupedBySub"
+            <TaskRow v-for="t in g.items" :key="t.id" :task="t" variant="project" :members="members" :status="statusOf(t)" :hide-status="!groupedBySub" :waiting-on="waitingOn(t)"
               @toggle="toggle" @open="taskModal = { task: t }" />
           </div>
           <button v-else-if="!groupedBySub && g.hidden" type="button" class="btn hiddenbtn" @click="showDone[g.key] = true">Show {{ plural(g.hidden, 'hidden task') }}</button>
@@ -234,16 +245,8 @@ const subSummary = (all: Task[]) => {
       </section>
 
       <aside class="right">
-        <section :class="{ 'm-hidden': tab !== 'notes' }">
-          <div class="row side-head">
-            <h2 class="side-label">Documents <span class="n">{{ notes.length }}</span></h2>
-            <button type="button" class="link" @click="showQuickAdd('note')">New note</button>
-          </div>
-          <div class="notes">
-            <NoteCard v-for="n in notes" :key="n.id" :note="n" :titles="noteTitles" />
-            <p v-if="!notes.length" class="card empty">No documents yet. Press New note to write one.</p>
-          </div>
-        </section>
+        <DocumentsPanel :class="{ 'm-hidden': tab !== 'notes' }" :project-id="id" :notes="notes" :files="files" :tasks="tasks" :members="members"
+          @changed="refreshNotes(); refreshFiles(); refreshActivity()" />
         <section class="act" :class="{ 'm-hidden': tab !== 'activity' }">
           <h2 class="side-label desktop-only">Activity</h2>
           <ActivityList :items="activity" :members-of="() => members" />
@@ -255,7 +258,7 @@ const subSummary = (all: Task[]) => {
 
     <ShareModal v-if="share" :project="{ ...project, id: rootId, name: parent?.name ?? project.name }" :members="members" @close="share = false" @changed="refreshAll(); refreshShell()" />
     <StatusesModal v-if="editStatuses" :root-id="rootId" @close="editStatuses = false" @saved="refreshAll()" />
-    <TaskModal v-if="taskModal" :task="taskModal.task" :project-id="id" :status-id="taskModal.statusId" @close="taskModal = null" @saved="after(); refreshActivity()" />
+    <TaskModal v-if="taskModal" :task="taskModal.task" :project-id="id" :status-id="taskModal.statusId" @close="taskModal = null" @saved="after(); refreshFiles()" />
   </div>
 </template>
 

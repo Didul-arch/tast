@@ -97,10 +97,15 @@ export function activityText(a: Activity & { count?: number }, meId: ID | undefi
       if (changes.includes('assignee_id') && a.detail.assignee_id && a.detail.assignee_id === a.actor_id) return `${who} took ${title}`
       if (changes.includes('status')) return `${who} moved ${title} to ${typeof a.detail.status === 'string' && a.detail.status ? a.detail.status : 'a new status'}`
       if (changes.includes('assignee_id')) return `${who} reassigned ${title}`
+      if (changes.includes('blocked_by')) return `${who} changed what ${title} waits for`
+      if (changes.includes('documents')) return `${who} linked documents to ${title}`
+      if (changes.includes('start_date') || changes.includes('due_date')) return `${who} changed the dates of ${title}`
       return `${who} edited ${title}`
     case 'note.created': return `${who} added the note ${title}`
     case 'note.updated': return `${who} edited the note ${title}`
     case 'note.deleted': return `${who} deleted the note ${title}`
+    case 'file.uploaded': return `${who} uploaded ${typeof a.detail.name === 'string' ? `"${a.detail.name}"` : 'a file'}`
+    case 'file.deleted': return `${who} deleted the file ${typeof a.detail.name === 'string' ? `"${a.detail.name}"` : ''}`
     case 'member.joined': return `${who} joined from the invite link`
     case 'member.left': return `${who} left the project`
     case 'member.removed': return `${who} removed a member`
@@ -131,13 +136,30 @@ export function notificationText(n: Notification): { text: string; tag: string; 
   const due = n.detail.due_date ? ` Due ${dueLabel(n.detail.due_date).toLowerCase() === 'today' ? 'today' : shortDate(n.detail.due_date)}.` : ''
   switch (n.kind) {
     case 'assigned': return { text: `${who} assigned you ${title}.${due}`, tag: 'Assigned to you', tone: 'accent' }
-    case 'deadline_changed': return {
-      text: n.detail.due_date ? `${who} moved the deadline of ${title} to ${shortDate(n.detail.due_date)}.` : `${who} removed the deadline of ${title}.`,
-      tag: 'Deadline changed', tone: 'warn',
+    case 'deadline_changed': {
+      const what = n.detail.waiting ? `${title}, which "${n.detail.waiting}" waits for,` : title
+      return {
+        text: n.detail.due_date ? `${who} moved the deadline of ${what} to ${shortDate(n.detail.due_date)}.` : `${who} removed the deadline of ${what}.`,
+        tag: 'Deadline changed', tone: 'warn',
+      }
     }
+    case 'ready_to_start': return { text: `${title} is ready to start: everything it waited for is done.${due}`, tag: 'Ready to start', tone: 'ok' }
+    case 'file_linked': return { text: `${who} linked ${plural(n.detail.count ?? 1, 'document')} to ${title}.`, tag: 'File linked', tone: 'plain' }
     case 'member_joined': return { text: `${who} joined ${n.project_path ?? 'your project'} from the invite link.`, tag: 'Project access', tone: 'plain' }
     case 'removed': return { text: `${who} removed you from ${n.project_path ?? 'a project'}.`, tag: 'Project access', tone: 'plain' }
     case 'note_edited': return { text: `${who} edited your note ${title}.`, tag: 'Note edited', tone: 'plain' }
     default: return { text: `${who} made a change.`, tag: 'Update', tone: 'plain' }
   }
+}
+
+/** "240 KB", "1.2 MB" */
+export function fileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+/** The badge on a document: PDF, IMG or MD (a note). */
+export function docKind(mime?: string): 'PDF' | 'IMG' | 'MD' {
+  if (!mime) return 'MD'
+  return mime === 'application/pdf' ? 'PDF' : 'IMG'
 }

@@ -30,3 +30,10 @@ export async function apiRaw<T>(path: string, opts: Opts = {}): Promise<{ data: 
     throw new ApiError(code, detail ?? err.data?.message ?? 'Something went wrong', err.data?.errors)
   }
 }
+
+/** Uploads one file into a project (multipart "file"); the server checks its type and size. */
+export async function uploadFile(projectId: string, file: File) {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  return api<import('~/utils/types').FileDoc>(`/api/projects/${projectId}/files`, { method: 'POST', body: form })
+}
