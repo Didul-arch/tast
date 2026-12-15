@@ -41,7 +41,8 @@ const quoteLine = Decoration.line({ class: 'cm-quote' })
 function decorate(v: EditorView): DecorationSet {
   const s = v.state
   const active = new Set<number>()
-  for (const r of s.selection.ranges) {
+  // Markup shows only where the cursor is, and only while the editor has focus.
+  if (v.hasFocus) for (const r of s.selection.ranges) {
     for (let l = s.doc.lineAt(r.from).number; l <= s.doc.lineAt(r.to).number; l++) active.add(l)
   }
   const out: Range<Decoration>[] = []
@@ -97,7 +98,7 @@ function decorate(v: EditorView): DecorationSet {
 const livePreview = ViewPlugin.fromClass(class {
   decorations: DecorationSet
   constructor(v: EditorView) { this.decorations = decorate(v) }
-  update(u: ViewUpdate) { if (u.docChanged || u.selectionSet || u.viewportChanged) this.decorations = decorate(u.view) }
+  update(u: ViewUpdate) { if (u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged) this.decorations = decorate(u.view) }
 }, { decorations: (p) => p.decorations })
 
 const look = HighlightStyle.define([

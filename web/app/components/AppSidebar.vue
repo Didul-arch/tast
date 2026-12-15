@@ -3,6 +3,7 @@ const { me, logout } = useSession()
 const { sidebarProjects, childrenOf, todayCount, inboxCount, colorOf } = useWorkspace()
 const { show } = useQuickAdd()
 const route = useRoute()
+const emit = defineEmits<{ fold: [] }>()
 
 const nav = computed(() => [
   { to: '/', label: 'Dashboard', count: null },
@@ -16,7 +17,9 @@ const projectActive = (id: string) => route.path === `/projects/${id}` || route.
 
 <template>
   <aside class="sidebar">
-    <NuxtLink to="/" class="brand"><Logo /></NuxtLink>
+    <div class="brand"><NuxtLink to="/"><Logo /></NuxtLink>
+      <button type="button" class="fold" aria-label="Hide sidebar (Ctrl+\)" title="Hide sidebar (Ctrl+\)" @click="emit('fold')"><Icon name="panel" :size="18" /></button>
+    </div>
 
     <button class="new" type="button" @click="show()">
       <span>+ New</span><kbd>N</kbd>
@@ -63,7 +66,9 @@ const projectActive = (id: string) => route.path === `/projects/${id}` || route.
   display: flex; flex-direction: column; padding: 25px 16px 32px;
   background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto;
 }
-.brand { display: flex; padding-left: 9px; height: 24px; align-items: center; }
+.brand { display: flex; padding-left: 9px; height: 24px; align-items: center; justify-content: space-between; }
+.fold { display: grid; place-items: center; width: 30px; height: 30px; margin-right: -4px; border-radius: 7px; color: var(--muted); }
+.fold:hover { color: var(--text); background: var(--chip); }
 .new {
   margin-top: 25px; height: 44px; padding: 0 14px 0 15px; border-radius: 10px;
   display: flex; align-items: center; justify-content: space-between;

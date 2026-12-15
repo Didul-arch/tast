@@ -1,25 +1,17 @@
 <script setup lang="ts">
 import type { FileDoc, ID } from '~/utils/types'
 
-// Markdown edited like Obsidian (live preview) and read like an Obsidian note. Images (button,
-// paste or drop) upload to the project and go in as ![name](/api/files/id); `uploaded` lets the
-// caller link the file to its task too. notes resolve [[links]] in the reading view.
+// A task description, edited like an Obsidian note in live preview. Images (paste, drop or the
+// button) upload to the project and go in as ![name](/api/files/id); `uploaded` lets the caller
+// link the file to its task too. bare: no box around it, for the task's own page.
 const text = defineModel<string>({ required: true })
-const props = defineProps<{ projectId: ID; notes?: { id: ID; title: string }[]; placeholder?: string }>()
+const props = defineProps<{ projectId: ID; placeholder?: string; bare?: boolean }>()
 const emit = defineEmits<{ uploaded: [FileDoc] }>()
 
-const mode = ref<'write' | 'preview'>(text.value.trim() ? 'preview' : 'write')
-const raw = ref('')
-const html = computed(() => obsidianHtml(raw.value, props.notes ?? []))
-const editor = ref<{ insert: (md: string) => void; focus: () => void }>()
+const editor = ref<{ insert: (md: string) => void }>()
 const picker = ref<HTMLInputElement>()
 const busy = ref(false)
 const error = ref('')
-
-watch(mode, async (m) => {
-  if (m === 'write') { nextTick(() => editor.value?.focus()); return }
-  raw.value = text.value.trim() ? (await api<{ html: string }>('/api/markdown', { method: 'POST', body: { text: text.value } })).html : ''
-}, { immediate: true })
 
 async function upload(files: File[]) {
   error.value = ''
@@ -34,51 +26,32 @@ async function upload(files: File[]) {
   } catch (e) { error.value = (e as Error).message } finally { busy.value = false }
   return out
 }
-async function pick(list: FileList | null) {
-  const files = Array.from(list ?? [])
-  if (!files.length) return
-  mode.value = 'write'
-  const md = await upload(files)
-  await nextTick()
-  for (const m of md) editor.value?.insert(m)
-}
-// In-app links in the reading view navigate without a reload.
-function onPreviewClick(e: MouseEvent) {
-  const href = (e.target as HTMLElement).closest('a')?.getAttribute('href')
-  if (href?.startsWith('/') && !href.startsWith('/api/')) { e.preventDefault(); navigateTo(href) }
+async function pick(input: HTMLInputElement) {
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  for (const m of await upload(files)) editor.value?.insert(m)
 }
 </script>
 
 <template>
-  <div class="mde">
-    <div class="row mbar">
-      <div class="segmented">
-        <button type="button" :class="{ on: mode === 'write' }" @click="mode = 'write'">Edit</button>
-        <button type="button" :class="{ on: mode === 'preview' }" @click="mode = 'preview'">Read</button>
-      </div>
-      <span class="grow" />
+  <div class="mde" :class="{ bare }">
+    <MdCode ref="editor" v-model="text" :placeholder="placeholder" :on-images="upload" />
+    <div class="row tools">
+      <p v-if="error" class="err grow">{{ error }}</p>
+      <span v-else class="grow" />
       <button type="button" class="link" :disabled="busy" @click="picker?.click()">{{ busy ? 'Uploading…' : 'Add image' }}</button>
-      <input ref="picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden
-        @change="pick(($event.target as HTMLInputElement).files); ($event.target as HTMLInputElement).value = ''">
+      <input ref="picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden @change="pick($event.target as HTMLInputElement)">
     </div>
-    <MdCode v-if="mode === 'write'" ref="editor" v-model="text" :placeholder="placeholder" :on-images="upload" />
-    <!-- eslint-disable-next-line vue/no-v-html : sanitized on the server (bluemonday) -->
-    <div v-else-if="html" class="prose pv" @click="onPreviewClick" @dblclick="mode = 'write'" v-html="html" />
-    <button v-else type="button" class="empty" @click="mode = 'write'">Nothing written yet. Press to write.</button>
-    <p v-if="mode === 'write'" class="hint">Markdown, as in Obsidian. Ctrl+B bold, Ctrl+I italic, - [ ] checkboxes, &gt; [!note] callouts. Paste or drop images.</p>
-    <p v-if="error" class="err">{{ error }}</p>
   </div>
 </template>
 
 <style scoped>
-.mde { display: flex; flex-direction: column; gap: 8px; font-weight: 400; }
-.mbar { gap: 8px; }
-.mbar .segmented { flex: none; }
-.segmented button { height: 32px; padding: 0 13px; font-size: 13px; }
-.link { font-size: 13px; color: var(--link); padding: 4px 2px; }
-.pv { margin-top: 0; min-height: 60px; padding: 4px 2px; }
-.pv :deep(img) { border-radius: 8px; border: 1px solid var(--border); }
-.empty { text-align: left; padding: 14px; border: 1px dashed var(--border); border-radius: 10px; font-size: 14px; color: var(--muted); }
-.hint { font-size: 12px; color: var(--muted); }
+.mde { display: flex; flex-direction: column; gap: 4px; font-weight: 400; }
+.bare :deep(.mdcode) { border: 0; background: none; box-shadow: none; min-height: 320px; }
+.bare :deep(.cm-content) { padding: 4px 0; }
+.bare :deep(.cm-editor) { font-size: 16px; }
+.tools { gap: 8px; }
+.link { font-size: 13px; color: var(--muted); padding: 2px 0; }
+.link:hover { color: var(--link); }
 .err { font-size: 13px; color: var(--warn-text); }
 </style>
