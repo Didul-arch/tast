@@ -99,10 +99,16 @@ const arrows = computed(() => props.tasks.flatMap((t) => {
     const from = bt && span(bt, drag.value ?? undefined)
     const bi = rowOf.value.get(b)
     if (!from || bi === undefined) return []
-    const x1 = x(from.e + 1), y1 = bi * ROW + ROW / 2
-    const x2 = x(to.s) - 3, y2 = ti * ROW + ROW / 2
-    const mid = x1 + 8
-    return [{ key: `${b}-${t.id}`, d: `M${x1} ${y1} H${mid} V${y2} H${x2}` }]
+    // Out of the blocker's end, into the waiting bar's start from the left. With room in
+    // between, one elbow just before the target; when the bars touch or overlap, run along the
+    // gap between rows and come back, so the arrow always points into the bar.
+    const x1 = x(from.e + 1) - 1, y1 = bi * ROW + ROW / 2
+    const x2 = x(to.s), y2 = ti * ROW + ROW / 2
+    const out = x1 + 8, into = x2 - 10
+    const d = into >= out
+      ? `M${x1} ${y1} H${into} V${y2} H${x2}`
+      : `M${x1} ${y1} H${out} V${bi < ti ? ti * ROW : (ti + 1) * ROW} H${into} V${y2} H${x2}`
+    return [{ key: `${b}-${t.id}`, d }]
   })
 }))
 // Open with today in view, a little left of the right edge.
