@@ -68,7 +68,8 @@ async function removeFile(id: ID, name: string) {
           <Icon name="trash" :size="14" />
         </button>
       </component>
-      <p class="drop">{{ rows.length ? 'Drop PDFs, images or .md files here' : 'No documents yet. Drop PDFs, images or .md files here.' }}</p>
+      <p class="drop desktop-only">{{ rows.length ? 'Drop PDFs, images or .md files here' : 'No documents yet. Drop PDFs, images or .md files here.' }}</p>
+      <p v-if="!rows.length" class="drop mobile-only">No documents yet. Press Upload to add PDFs or images.</p>
     </div>
     <p v-if="error" class="error">{{ error }}</p>
   </section>
@@ -90,6 +91,7 @@ async function removeFile(id: ID, name: string) {
 .dmeta { font-size: 12px; line-height: 17px; color: var(--muted); }
 .del { color: var(--muted); padding: 5px; border-radius: 6px; opacity: 0; }
 .drow:hover .del, .del:focus-visible { opacity: 1; }
+@media (hover: none) { .del { opacity: 1; } }
 .del:hover { color: var(--warn-text); background: var(--chip); }
 .drop { padding: 12px; text-align: center; font-size: 13px; color: var(--muted); }
 .error { margin-top: 8px; font-size: 13px; color: var(--warn-text); }
