@@ -123,6 +123,7 @@ const (
 	FileMaxBytes      = 20 << 20 // 20 MiB, per file
 	FileNameMaxLen    = 200
 	UserNameMaxLen    = 100
+	TokenNameMaxLen   = 60
 	SearchQueryMaxLen = 100
 	SearchLimit       = 50
 	RecentActivityMax = 40

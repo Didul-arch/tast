@@ -25,6 +25,19 @@ cd web && NUXT_API_ORIGIN=http://localhost:8081 pnpm dev
 
 Tests: `go test ./...` and `cd web && pnpm typecheck`.
 
+## AI assistants (MCP)
+
+Tast is an MCP server at `/mcp` (streamable HTTP), so Claude can read and plan your projects as you.
+Make a token in **Settings → AI assistants**, then:
+
+```bash
+claude mcp add --transport http tast https://tast.didul.site/mcp --header "Authorization: Bearer tast_..."
+```
+
+Tools: `list_projects`, `get_project`, `search`, `get_note`, `list_today`, `list_inbox` (read) and
+`create_task`, `create_steps`, `update_task`, `create_note`, `append_to_note` (write). Nothing can be
+deleted over MCP. Code: `internal/handler/mcp.go`; tokens are stored hashed and work for a year.
+
 ## CI/CD
 
 - `.github/workflows/ci.yml`: Go vet and tests, web typecheck and build, Docker image build, on every push and PR.

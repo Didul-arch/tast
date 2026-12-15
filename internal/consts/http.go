@@ -27,6 +27,10 @@ const (
 	SessionTTL        = 30 * 24 * time.Hour
 	SessionTokenBytes = 32
 	OAuthStateTTL     = 10 * time.Minute
+	APITokenTTL       = 365 * 24 * time.Hour // personal access tokens for MCP
+	APITokenPrefix    = "tast_"
+	MaxAPITokens      = 10
+	PathMCP           = "/mcp"
 	CookieSession     = "tast_session"
 	CookieOAuthState  = "tast_oauth_state"
 	CookieOAuthNext   = "tast_oauth_next"

@@ -51,3 +51,9 @@ func TestRateLimit(t *testing.T) {
 		t.Fatalf("fail-open code = %d", rec.Code)
 	}
 }
+
+// Building the MCP server infers a JSON schema for every tool and panics on a type it can't
+// describe, so this catches that before the server would crash at startup.
+func TestMCPToolsRegister(t *testing.T) {
+	_ = NewMCPHandler(slog.New(slog.DiscardHandler), nil, nil, nil, nil, nil)
+}

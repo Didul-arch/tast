@@ -22,6 +22,8 @@ type Deps struct {
 	Views         *ViewHandler
 	Export        *ExportHandler
 	Files         *FileHandler
+	Tokens        *TokenHandler
+	MCP           *MCPHandler // nil turns /mcp off
 }
 
 func NewRouter(d Deps) http.Handler {
@@ -89,6 +91,16 @@ func NewRouter(d Deps) http.Handler {
 	// Files: uploaded PDFs and images, served to members only
 	mux.Handle("GET /api/files/{id}", auth(d.Files.Download))
 	mux.Handle("DELETE /api/files/{id}", auth(d.Files.Delete))
+
+	// Personal access tokens, for MCP
+	mux.Handle("GET /api/tokens", auth(d.Tokens.List))
+	mux.Handle("POST /api/tokens", auth(d.Tokens.Create))
+	mux.Handle("DELETE /api/tokens/{id}", auth(d.Tokens.Delete))
+	// MCP: an AI assistant acting as a token's owner. The token is checked first, then the
+	// per-user limit. Cookies are not accepted here, so a web page can't drive it.
+	if d.MCP != nil {
+		mux.Handle(consts.PathMCP, d.MCP.Handler(func(h http.Handler) http.Handler { return limit(userRule, h) }))
+	}
 
 	// Export and import
 	mux.Handle("GET /api/export", auth(d.Export.JSON))
