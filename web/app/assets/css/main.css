@@ -30,6 +30,7 @@
   --shadow-fab: 0 10px 24px -6px rgba(79, 70, 229, 0.55);
   --callout-bg: #eef2ff;
   --callout-text: #312e81;
+  --code-keyword: #7c3aed; --code-string: #047857; --code-number: #b45309; --code-prop: #1d4ed8; --code-func: #be185d;
   --dashed: #d4d4d8;
 
   --sidebar-w: 244px;
@@ -68,6 +69,7 @@
   --shadow-pop: 0 24px 48px -12px rgba(0, 0, 0, 0.6);
   --callout-bg: #1e1b4b;
   --callout-text: #c7d2fe;
+  --code-keyword: #c4b5fd; --code-string: #6ee7b7; --code-number: #fcd34d; --code-prop: #93c5fd; --code-func: #f9a8d4;
   --dashed: #3f3f46;
   color-scheme: dark;
 }
