@@ -71,6 +71,7 @@ type NoteStore interface {
 	Update(ctx context.Context, n domain.Note) (domain.Note, error)
 	Delete(ctx context.Context, id string) error
 	ListByProject(ctx context.Context, projectID string) ([]domain.Note, error)
+	SetPinned(ctx context.Context, id string, pinned bool) error
 }
 
 type FileStore interface {
@@ -78,6 +79,7 @@ type FileStore interface {
 	Get(ctx context.Context, id string) (domain.File, error)
 	Delete(ctx context.Context, id string) error
 	ListByProject(ctx context.Context, projectID string) ([]domain.File, error)
+	SetPinned(ctx context.Context, id string, pinned bool) error
 }
 
 // ObjectStore keeps files' bytes (providers/storage).
