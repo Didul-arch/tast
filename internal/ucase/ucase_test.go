@@ -116,3 +116,19 @@ func TestLinkHelpers(t *testing.T) {
 		t.Error("same day or no start must be fine")
 	}
 }
+
+func TestDaysToFit(t *testing.T) {
+	d := func(s string) domain.Date { v, _ := domain.ParseDate(s); return v }
+	for _, c := range []struct {
+		start, latest string
+		want          int
+	}{
+		{"2026-12-20", "2026-12-18", 0}, // already after
+		{"2026-12-18", "2026-12-18", 1}, // same day: next day
+		{"2026-12-10", "2026-12-18", 9},
+	} {
+		if got := daysToFit(d(c.start), d(c.latest)); got != c.want {
+			t.Errorf("daysToFit(%s, %s) = %d, want %d", c.start, c.latest, got, c.want)
+		}
+	}
+}
