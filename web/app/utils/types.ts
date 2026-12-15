@@ -46,3 +46,5 @@ export interface Notification {
 export interface SearchResult { tasks: Task[]; notes: Note[] }
 export interface InviteInfo { project_name: string; owner_name: string }
 export interface Meta { page: number; limit: number; total_page: number; total_count: number }
+/** A personal access token for AI assistants (MCP); `token` is only there right after it is made. */
+export interface ApiToken { id: ID; name: string; created_at: string; last_used_at: string | null; expires_at: string; token?: string }
