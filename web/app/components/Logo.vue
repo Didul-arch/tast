@@ -1,5 +1,5 @@
 <template>
-  <span class="logo"><span class="logo-mark"><Icon name="check" :size="14" :stroke="3" /></span><span class="logo-text">Tracker</span></span>
+  <span class="logo"><span class="logo-mark"><Icon name="check" :size="14" :stroke="3" /></span><span class="logo-text">Tast</span></span>
 </template>
 
 <style scoped>

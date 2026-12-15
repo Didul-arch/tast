@@ -55,7 +55,7 @@ function onPick(e: Event) {
 <template>
   <div class="main-narrow">
     <h1 class="h1">Settings</h1>
-    <p class="subtitle">Choose how Tracker looks, move your notes in or out, and connect AI assistants.</p>
+    <p class="subtitle">Choose how Tast looks, move your notes in or out, and connect AI assistants.</p>
 
     <section class="card sc row appear">
       <div class="grow">
