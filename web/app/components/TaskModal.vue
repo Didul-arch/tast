@@ -311,11 +311,13 @@ async function remove() {
 .savedmsg.bad { color: var(--warn-text); }
 .pdel { align-self: flex-start; font-size: 13px; }
 /* The task's own page: title and description on the left, the details beside them. */
-.tm.page { margin: 0; max-width: 1080px; }
+.tm.page { margin: 0; }
 .page .head { padding: 0 0 10px; border: 0; }
 .back { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: var(--text-2); }
-.page .fields { max-height: none; overflow: visible; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; align-items: start; }
-.page .tside { padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+/* The details panel always sits on the right edge; the writing column keeps a readable width. */
+.page .fields { max-height: none; overflow: visible; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 40px; align-items: start; }
+.page .tmain { max-width: 820px; }
+.page .tside { padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; }
 .page .grid { grid-template-columns: minmax(0, 1fr); }
 .ptitle-wrap { display: block; }
 .ptitle { width: 100%; border: 0; background: none; resize: none; field-sizing: content; font: inherit; font-size: 26px; line-height: 33px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); padding: 2px 0; }
@@ -351,7 +353,7 @@ async function remove() {
 @media (max-width: 767px) {
   .grid { grid-template-columns: minmax(0, 1fr); }
   .page .fields { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .page .tside { padding: 16px; }
+  .page .tside { padding: 16px; position: static; max-height: none; overflow: visible; }
   .page .fields { padding: 0; }
   .ptitle { font-size: 22px; line-height: 28px; }
   .full { display: none; }
