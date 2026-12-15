@@ -12,7 +12,7 @@ if (me.value) await navigateTo(next.value)
 <template>
   <Logo class="top" />
   <div class="card auth">
-    <h1 class="at">Sign in to Tracker</h1>
+    <h1 class="at">Sign in to Tast</h1>
     <p class="ad">Track your projects, alone or with a group.</p>
     <SignInCard :next="next" />
   </div>

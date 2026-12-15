@@ -23,53 +23,13 @@ const byline = computed(() => {
   const who = note.value.author_id === me.value?.id ? 'you' : (author.value?.name ?? 'someone')
   return `Written by ${who}, edited ${ago(note.value.updated_at)}`
 })
+useHead(() => ({ title: note.value?.title }))
 const noteProject = useState<string>('note-project', () => '')
 watchEffect(() => { noteProject.value = note.value?.project_id ?? '' })
 const parentName = computed(() => pathOf(note.value?.project_id))
 const parentLink = computed(() => `/projects/${note.value?.project_id}`)
 
-/** Turns the server's sanitized HTML into the design: callouts, resolved [[links]], task list items. */
-const html = computed(() => {
-  if (!note.value?.body_html) return ''
-  const doc = new DOMParser().parseFromString(`<div>${note.value.body_html}</div>`, 'text/html')
-  const root = doc.body.firstElementChild!
-  // A leading "# Title" that repeats the note title is shown once, as the page heading.
-  const first = root.firstElementChild
-  if (first?.tagName === 'H1' && first.textContent?.trim() === note.value.title.trim()) first.remove()
-
-  for (const bq of Array.from(root.querySelectorAll('blockquote'))) {
-    const p = bq.querySelector('p')
-    const m = p?.firstChild?.textContent?.match(/^\s*\[!(\w+)\][+-]?\s*([^\n]*)/)
-    if (!p || !m) continue
-    const callout = doc.createElement('div')
-    callout.className = `callout callout-${m[1]!.toLowerCase()}`
-    const head = doc.createElement('div')
-    head.className = 'callout-title'
-    head.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>'
-    head.append(m[2]!.trim() || m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1))
-    // Drop the "[!type] Title" line from the first paragraph; the rest is the body.
-    const firstText = p.firstChild!
-    const rest = firstText.textContent!.replace(/^\s*\[![^\]]+\][+-]?[^\n]*\n?/, '')
-    firstText.textContent = rest
-    if (!p.textContent?.trim()) p.remove()
-    callout.append(head, ...Array.from(bq.childNodes))
-    bq.replaceWith(callout)
-  }
-
-  const byTitle = new Map(siblings.value.map((n) => [n.title.toLowerCase(), n.id]))
-  for (const a of Array.from(root.querySelectorAll<HTMLAnchorElement>('a[href^="/search?q="]'))) {
-    const target = decodeURIComponent(a.getAttribute('href')!.slice('/search?q='.length)).replace(/\+/g, ' ')
-    const hit = byTitle.get(target.toLowerCase())
-    if (hit) { a.setAttribute('href', `/notes/${hit}`); a.className = 'wl' } else a.className = 'wl missing'
-  }
-  for (const box of Array.from(root.querySelectorAll('li > input[type="checkbox"]'))) {
-    const li = box.parentElement!
-    li.classList.add('task')
-    if ((box as HTMLInputElement).hasAttribute('checked')) li.classList.add('checked')
-    li.parentElement!.classList.add('tasks')
-  }
-  return root.innerHTML
-})
+const html = computed(() => (note.value ? obsidianHtml(note.value.body_html ?? '', siblings.value, note.value.title) : ''))
 
 // In-app links inside the rendered note navigate without a page reload.
 function onProseClick(e: MouseEvent) {
@@ -89,6 +49,11 @@ async function save() {
     await refresh()
     mode.value = 'preview'
   } finally { saving.value = false }
+}
+async function addImages(files: File[]) {
+  const out: string[] = []
+  for (const f of files) { const d = await uploadFile(note.value!.project_id, f); out.push(`![${d.name.replace(/[[\]]/g, '')}](/api/files/${d.id})`) }
+  return out
 }
 async function remove() {
   const back = parentLink.value
@@ -132,7 +97,7 @@ async function remove() {
 
     <form v-else class="editor" @submit.prevent="save">
       <input v-model="draftTitle" class="input" aria-label="Title" required>
-      <textarea v-model="draftBody" class="textarea" aria-label="Markdown" spellcheck="true" />
+      <MdCode v-model="draftBody" class="nbody" :on-images="addImages" />
       <p class="hint">Markdown, as in Obsidian: [[links]], &gt; [!note] callouts, - [ ] checkboxes, and --- properties --- at the top.</p>
       <div class="row actions">
         <button class="btn-text" type="button" @click="remove">Delete note</button>
@@ -162,6 +127,7 @@ async function remove() {
 .ntitle { font-size: 26px; line-height: 32px; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
 .editor { display: flex; flex-direction: column; gap: 12px; }
 .hint { font-size: 13px; color: var(--muted); }
+.nbody { min-height: 420px; }
 .actions { gap: 8px; }
 .mtop { display: flex; justify-content: space-between; align-items: center; margin: -6px -2px 16px; }
 .back { display: inline-flex; align-items: center; gap: 4px; font-size: 16px; font-weight: 500; color: var(--text); }
@@ -170,45 +136,5 @@ async function remove() {
   .mtop { display: flex !important; }
   .paper { margin-top: 0; padding: 0; border: 0; background: none; }
   .props { margin-bottom: 18px; }
-}
-</style>
-
-<style>
-/* Rendered Markdown (unscoped: the HTML comes from v-html). */
-.prose { margin-top: 18px; font-size: 15px; line-height: 25px; color: var(--text); }
-.prose > * + * { margin-top: 16px; }
-.prose h1, .prose h2, .prose h3 { font-weight: 600; color: var(--text); }
-.prose h1 { font-size: 22px; line-height: 30px; }
-.prose h2 { font-size: 19px; line-height: 26px; margin-top: 26px; }
-.prose h3 { font-size: 17px; line-height: 24px; margin-top: 22px; }
-.prose a { color: var(--link); }
-.prose a:hover { text-decoration: underline; }
-.prose a.wl.missing { color: var(--muted); text-decoration: underline dashed; text-underline-offset: 4px; text-decoration-thickness: 1px; }
-.prose ul, .prose ol { padding-left: 22px; }
-.prose ul.tasks { list-style: none; padding-left: 0; }
-.prose li + li { margin-top: 6px; }
-.prose li.task { display: flex; align-items: center; gap: 11px; min-height: 31px; }
-.prose ul.tasks li + li { margin-top: 6px; }
-.prose li.task input {
-  appearance: none; width: 18px; height: 18px; margin: 0; border-radius: 3px; flex: none;
-  border: 1.5px solid #52525b; background: var(--surface); display: grid; place-content: center;
-}
-:root[data-theme='dark'] .prose li.task input { border-color: #71717a; background: #27272a; }
-.prose li.task input:checked { background: var(--accent); border-color: var(--accent); }
-.prose li.task input:checked::after { content: ''; width: 10px; height: 6px; border: 2px solid #fff; border-top: 0; border-right: 0; transform: translateY(-1px) rotate(-45deg); }
-.prose li.task.checked { color: var(--muted); text-decoration: line-through; }
-.prose code { font-family: ui-monospace, Menlo, monospace; font-size: 0.9em; background: var(--chip); padding: 1px 5px; border-radius: 4px; }
-.prose pre { background: var(--chip); padding: 14px; border-radius: 8px; overflow-x: auto; }
-.prose pre code { background: none; padding: 0; }
-.prose blockquote { margin: 0; padding-left: 14px; border-left: 3px solid var(--border); color: var(--muted); }
-.prose table { border-collapse: collapse; width: 100%; font-size: 14px; }
-.prose th, .prose td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
-.prose img { max-width: 100%; }
-.prose .callout { background: var(--callout-bg); border-radius: 8px; padding: 13px 15px 13px; font-size: 15px; line-height: 24px; color: var(--text); }
-.prose .callout > * + * { margin-top: 4px; }
-.prose .callout-title { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--callout-text); }
-.prose .callout p { margin: 0; }
-@media (max-width: 767px) {
-  .prose { font-size: 16px; }
 }
 </style>

@@ -15,7 +15,6 @@ const subtitle = computed(() => {
   return `${dayHeading(day)}. ${plural(n, 'task')}${o ? `, ${o} of them overdue` : ''}.`
 })
 
-const editing = ref<Task | null>(null)
 async function toggle(t: Task) {
   await api(`/api/tasks/${t.id}`, { method: 'PATCH', body: { done: !t.done } })
   await Promise.all([refresh(), refreshShell()])
@@ -35,7 +34,7 @@ async function toggle(t: Task) {
       <template v-if="g.items.length">
         <h2 class="group-label" :class="{ warn: g.warn }">{{ g.label }}</h2>
         <div class="list">
-          <TaskRow v-for="t in g.items" :key="t.id" :task="t" variant="today" @toggle="toggle" @open="editing = t" />
+          <TaskRow v-for="t in g.items" :key="t.id" :task="t" variant="today" @toggle="toggle" @open="navigateTo(`/tasks/${t.id}`)" />
         </div>
       </template>
     </template>
@@ -43,7 +42,6 @@ async function toggle(t: Task) {
     <p v-if="!tasks.length" class="card empty first">Nothing for today yet. Flag a few tasks in your projects.</p>
 
     <NuxtLink to="/" class="pick">Pick more from your projects</NuxtLink>
-    <TaskModal v-if="editing" :task="editing" @close="editing = null" @saved="refresh(); refreshShell()" />
   </div>
 </template>
 

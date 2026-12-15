@@ -7,7 +7,6 @@ const { pathOf, rootOf } = useWorkspace()
 const { cache } = useMembers()
 const q = ref((route.query.q as string) ?? '')
 const res = ref<SearchResult | null>(null)
-const editing = ref<Task | null>(null)
 
 let timer: ReturnType<typeof setTimeout>
 async function run() {
@@ -54,7 +53,7 @@ function snippet(body: string) {
       <template v-if="res.tasks.length">
         <h2 class="group-label">Tasks ({{ res.tasks.length }})</h2>
         <div class="list">
-          <button v-for="t in res.tasks" :key="t.id" type="button" class="hit" @click="editing = t">
+          <button v-for="t in res.tasks" :key="t.id" type="button" class="hit" @click="navigateTo(`/tasks/${t.id}`)">
             <span class="ht">{{ t.title }}</span><span class="hs">{{ taskSub(t) }}</span>
           </button>
         </div>
@@ -69,7 +68,6 @@ function snippet(body: string) {
         </div>
       </template>
     </template>
-    <TaskModal v-if="editing" :task="editing" @close="editing = null" @saved="run" />
   </div>
 </template>
 
