@@ -163,3 +163,18 @@ export function docKind(mime?: string): 'PDF' | 'IMG' | 'MD' {
   if (!mime) return 'MD'
   return mime === 'application/pdf' ? 'PDF' : 'IMG'
 }
+
+/** The day n days after d (n may be negative). */
+export function addDays(d: DateStr, n: number): DateStr {
+  const x = parseDay(d)
+  x.setDate(x.getDate() + n)
+  return todayStr(x)
+}
+
+/** Whole days from a to b. */
+export function daysBetween(a: DateStr, b: DateStr): number {
+  return Math.round((parseDay(b).getTime() - parseDay(a).getTime()) / 86_400_000)
+}
+
+/** A task's last day: its deadline, else its start date. */
+export const endOf = (t: { start_date: DateStr | null; due_date: DateStr | null }) => t.due_date ?? t.start_date

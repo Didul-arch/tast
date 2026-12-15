@@ -84,7 +84,7 @@ const groupedBySub = computed(() => children.value.length > 0)
 // ---------- Actions ----------
 const share = ref(false)
 const editStatuses = ref(false)
-const taskModal = ref<{ task?: Task; statusId?: ID } | null>(null)
+const taskModal = ref<{ task?: Task; statusId?: ID; after?: Task } | null>(null)
 const tab = ref<'tasks' | 'notes' | 'activity'>('tasks')
 
 async function after() { await Promise.all([refreshTasks(), refreshActivity(), refreshShell()]) }
@@ -226,7 +226,7 @@ const subSummary = (all: Task[]) => {
           </div>
           <div v-if="g.items.length" class="list">
             <TaskRow v-for="t in g.items" :key="t.id" :task="t" variant="project" :members="members" :status="statusOf(t)" :hide-status="!groupedBySub" :waiting-on="waitingOn(t)"
-              @toggle="toggle" @open="taskModal = { task: t }" />
+              @toggle="toggle" @open="taskModal = { task: t }" @next="taskModal = { after: t }" />
           </div>
           <button v-else-if="!groupedBySub && g.hidden" type="button" class="btn hiddenbtn" @click="showDone[g.key] = true">Show {{ plural(g.hidden, 'hidden task') }}</button>
           <p v-else-if="!g.hidden" class="nofilter">{{ g.all.length ? 'No tasks here for this filter.' : 'No tasks yet.' }}</p>
@@ -258,7 +258,7 @@ const subSummary = (all: Task[]) => {
 
     <ShareModal v-if="share" :project="{ ...project, id: rootId, name: parent?.name ?? project.name }" :members="members" @close="share = false" @changed="refreshAll(); refreshShell()" />
     <StatusesModal v-if="editStatuses" :root-id="rootId" @close="editStatuses = false" @saved="refreshAll()" />
-    <TaskModal v-if="taskModal" :task="taskModal.task" :project-id="id" :status-id="taskModal.statusId" @close="taskModal = null" @saved="after(); refreshFiles()" />
+    <TaskModal v-if="taskModal" :task="taskModal.task" :project-id="id" :status-id="taskModal.statusId" :after="taskModal.after" @close="taskModal = null" @saved="after(); refreshFiles()" />
   </div>
 </template>
 
