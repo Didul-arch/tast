@@ -141,3 +141,15 @@ func objectKey(projectID, ext string) (string, error) {
 	}
 	return projectID + "/" + hex.EncodeToString(b) + ext, nil
 }
+
+// Pin keeps the file at the top of its project's documents (or lets it go back in line).
+func (u *FileUcase) Pin(ctx context.Context, userID, id string, pinned bool) error {
+	f, err := u.files.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if _, err := requireRole(ctx, u.members, f.ProjectID, userID); err != nil {
+		return err
+	}
+	return u.files.SetPinned(ctx, id, pinned)
+}

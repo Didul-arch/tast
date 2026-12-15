@@ -20,6 +20,7 @@ type FileUcase interface {
 	Upload(ctx context.Context, userID, projectID, name string, data []byte) (domain.File, error)
 	Open(ctx context.Context, userID, id string) (domain.File, io.ReadCloser, error)
 	Delete(ctx context.Context, userID, id string) error
+	Pin(ctx context.Context, userID, id string, pinned bool) error
 }
 
 type FileHandler struct {
@@ -124,4 +125,8 @@ func (h *FileHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, http.StatusOK, consts.MsgDeleted, nil)
+}
+
+func (h *FileHandler) Pin(w http.ResponseWriter, r *http.Request) {
+	pinHandler(h.log, h.ucase.Pin)(w, r)
 }

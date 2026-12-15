@@ -15,6 +15,7 @@ type NoteUcase interface {
 	Get(ctx context.Context, userID, id string) (domain.Note, error)
 	Update(ctx context.Context, userID, id string, patch domain.NotePatch) (domain.Note, error)
 	Delete(ctx context.Context, userID, id string) error
+	Pin(ctx context.Context, userID, id string, pinned bool) error
 }
 
 type NoteHandler struct {
@@ -98,4 +99,31 @@ func (h *NoteHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, http.StatusOK, consts.MsgDeleted, nil)
+}
+
+// Pin answers PUT /api/notes/{id}/pin and /api/files/{id}/pin with body {"pinned": bool}.
+func pinHandler(log *slog.Logger, pin func(ctx context.Context, userID, id string, pinned bool) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := pathID(r, consts.PathID)
+		if err != nil {
+			writeError(w, r, log, err)
+			return
+		}
+		var in struct {
+			Pinned bool `json:"pinned"`
+		}
+		if err := decodeJSON(w, r, &in); err != nil {
+			writeError(w, r, log, err)
+			return
+		}
+		if err := pin(r.Context(), userIDFrom(r.Context()), id, in.Pinned); err != nil {
+			writeError(w, r, log, err)
+			return
+		}
+		ok(w, http.StatusOK, consts.MsgOK, map[string]bool{"pinned": in.Pinned})
+	}
+}
+
+func (h *NoteHandler) Pin(w http.ResponseWriter, r *http.Request) {
+	pinHandler(h.log, h.ucase.Pin)(w, r)
 }

@@ -154,3 +154,11 @@ func noteDetail(n domain.Note, changes []string) map[string]any {
 	}
 	return d
 }
+
+// Pin keeps the note at the top of its project's documents (or lets it go back in line).
+func (u *NoteUcase) Pin(ctx context.Context, userID, id string, pinned bool) error {
+	if _, err := u.load(ctx, userID, id); err != nil {
+		return err
+	}
+	return u.notes.SetPinned(ctx, id, pinned)
+}

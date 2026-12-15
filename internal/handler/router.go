@@ -87,10 +87,12 @@ func NewRouter(d Deps) http.Handler {
 	mux.Handle("GET /api/notes/{id}", auth(d.Notes.Get))
 	mux.Handle("PATCH /api/notes/{id}", auth(d.Notes.Update))
 	mux.Handle("DELETE /api/notes/{id}", auth(d.Notes.Delete))
+	mux.Handle("PUT /api/notes/{id}/pin", auth(d.Notes.Pin))
 
 	// Files: uploaded PDFs and images, served to members only
 	mux.Handle("GET /api/files/{id}", auth(d.Files.Download))
 	mux.Handle("DELETE /api/files/{id}", auth(d.Files.Delete))
+	mux.Handle("PUT /api/files/{id}/pin", auth(d.Files.Pin))
 
 	// Personal access tokens, for MCP
 	mux.Handle("GET /api/tokens", auth(d.Tokens.List))

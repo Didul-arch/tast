@@ -2,7 +2,8 @@
 import type { FileDoc, ID, Member, Note, Task } from '~/utils/types'
 
 // A project's documents: Markdown notes and uploaded PDFs and images, newest first, with how many
-// tasks each is linked to. Drop files on it: .md files become notes, PDFs and images are uploaded.
+// tasks each is linked to. Pinned ones come first. Drop files on it: .md files become notes, PDFs and
+// images are uploaded.
 const props = defineProps<{ projectId: ID; notes: Note[]; files: FileDoc[]; tasks: Task[]; members: Member[] }>()
 const emit = defineEmits<{ changed: [] }>()
 const { me } = useSession()
@@ -17,11 +18,11 @@ const who = (id: ID | null) => (id === me.value?.id ? 'you' : props.members.find
 const links = (id: ID, key: 'note_ids' | 'file_ids') => props.tasks.filter((t) => t[key].includes(id)).length
 const linkText = (n: number) => (n ? `, linked to ${plural(n, 'task')}` : '')
 const rows = computed(() => [
-  ...props.notes.map((n) => ({ id: n.id, kind: 'MD' as const, name: n.title, at: n.updated_at, to: `/notes/${n.id}`,
+  ...props.notes.map((n) => ({ id: n.id, kind: 'MD' as const, name: n.title, at: n.updated_at, to: `/notes/${n.id}`, pinned: n.pinned,
     meta: `Note, ${who(n.author_id)}${linkText(links(n.id, 'note_ids'))}` })),
-  ...props.files.map((f) => ({ id: f.id, kind: docKind(f.mime), name: f.name, at: f.created_at, to: `/api/files/${f.id}`,
+  ...props.files.map((f) => ({ id: f.id, kind: docKind(f.mime), name: f.name, at: f.created_at, to: `/api/files/${f.id}`, pinned: f.pinned,
     meta: `${fileSize(f.size)}, ${who(f.uploader_id)}${linkText(links(f.id, 'file_ids'))}` })),
-].sort((a, b) => b.at.localeCompare(a.at)))
+].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at.localeCompare(a.at)))
 
 async function add(list: FileList | File[] | null | undefined) {
   const files = Array.from(list ?? [])
@@ -38,6 +39,10 @@ async function add(list: FileList | File[] | null | undefined) {
     }
     emit('changed')
   } catch (e) { error.value = (e as Error).message } finally { busy.value = false }
+}
+async function pin(r: { id: ID; kind: string; pinned: boolean }) {
+  await api(`/api/${r.kind === 'MD' ? 'notes' : 'files'}/${r.id}/pin`, { method: 'PUT', body: { pinned: !r.pinned } })
+  emit('changed')
 }
 async function removeFile(id: ID, name: string) {
   if (!confirm(`Delete "${name}"? It is unlinked from every task. This can't be undone.`)) return
@@ -64,6 +69,10 @@ async function removeFile(id: ID, name: string) {
           <span class="dname truncate">{{ r.name }}</span>
           <span class="dmeta truncate">{{ r.meta }}</span>
         </span>
+        <button type="button" class="pin" :class="{ on: r.pinned }" :aria-pressed="r.pinned" :aria-label="`${r.pinned ? 'Unpin' : 'Pin'} ${r.name}`"
+          :title="r.pinned ? 'Unpin' : 'Pin to the top'" @click.prevent.stop="pin(r)">
+          <Icon name="pin" :size="14" />
+        </button>
         <button v-if="r.kind !== 'MD'" type="button" class="del" :aria-label="`Delete ${r.name}`" @click.prevent.stop="removeFile(r.id, r.name)">
           <Icon name="trash" :size="14" />
         </button>
@@ -89,9 +98,12 @@ async function removeFile(id: ID, name: string) {
 .dtext { display: flex; flex-direction: column; min-width: 0; }
 .dname { font-size: 14px; line-height: 19px; font-weight: 500; }
 .dmeta { font-size: 12px; line-height: 17px; color: var(--muted); }
-.del { color: var(--muted); padding: 5px; border-radius: 6px; opacity: 0; }
-.drow:hover .del, .del:focus-visible { opacity: 1; }
-@media (hover: none) { .del { opacity: 1; } }
+.del, .pin { color: var(--muted); padding: 5px; border-radius: 6px; opacity: 0; }
+.drow:hover .del, .del:focus-visible, .drow:hover .pin, .pin:focus-visible, .pin.on { opacity: 1; }
+@media (hover: none) { .del, .pin { opacity: 1; } }
+.pin:hover { color: var(--text); background: var(--chip); }
+.pin.on { color: var(--accent-text); }
+.pin.on :deep(svg) { fill: currentColor; }
 .del:hover { color: var(--warn-text); background: var(--chip); }
 .drop { padding: 12px; text-align: center; font-size: 13px; color: var(--muted); }
 .error { margin-top: 8px; font-size: 13px; color: var(--warn-text); }

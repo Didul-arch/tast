@@ -22,10 +22,10 @@ export interface Task {
   is_today: boolean; blocked_by: ID[]; note_ids: ID[]; file_ids: ID[]; created_at: string; updated_at: string
 }
 /** An uploaded PDF or image; open it at /api/files/{id}. */
-export interface FileDoc { id: ID; project_id: ID; uploader_id: ID | null; name: string; mime: string; size: number; created_at: string }
+export interface FileDoc { id: ID; project_id: ID; uploader_id: ID | null; name: string; mime: string; size: number; pinned: boolean; created_at: string }
 export interface Note {
   id: ID; project_id: ID; author_id: ID; title: string; body: string; body_html?: string
-  created_at: string; updated_at: string
+  pinned: boolean; created_at: string; updated_at: string
 }
 export interface Activity {
   id: number; project_id: ID; project_name: string; actor_id: ID | null; actor_name: string | null

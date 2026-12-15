@@ -65,6 +65,7 @@ type File struct {
 	Mime       string    `json:"mime"`
 	Size       int64     `json:"size"`
 	ObjectKey  string    `json:"-"`
+	Pinned     bool      `json:"pinned"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 
@@ -76,6 +77,7 @@ type Note struct {
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
 	BodyHTML  string    `json:"body_html,omitempty"`
+	Pinned    bool      `json:"pinned"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
