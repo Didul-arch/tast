@@ -123,6 +123,7 @@ function linkDoc(e: Event) {
   const d = docs.value.find((x) => x.key === el.value)
   if (d) (d.kind === 'MD' ? noteIds : fileIds).value.push(d.id)
   el.value = ''
+  linking.value = false
 }
 function unlink(d: { id: ID; kind: string }) {
   const list = d.kind === 'MD' ? noteIds : fileIds
@@ -142,6 +143,29 @@ async function upload(e: Event) {
     fileIds.value.push(f.id)
   } catch (err) { error.value = (err as Error).message } finally { uploading.value = false }
 }
+
+// The page's header: where it sits, and the chips under the title.
+const crumbs = computed(() => [byId(root.value), root.value !== projectId.value ? byId(projectId.value) : undefined].filter((p) => !!p))
+const status = computed(() => statuses.value.find((s) => s.id === statusId.value))
+const dateChip = computed(() => {
+  if (start.value && due.value) {
+    const sameMonth = start.value.slice(0, 7) === due.value.slice(0, 7)
+    return `${sameMonth ? Number(start.value.slice(8)) : shortDate(start.value)} → ${shortDate(due.value)}`
+  }
+  return due.value ? `Due ${shortDate(due.value)}` : start.value ? `From ${shortDate(start.value)}` : ''
+})
+const waitingOn = computed(() => {
+  const open = blockedBy.value.map(taskOf).filter((b): b is Task => !!b && !b.done)
+  return open.length ? `Waiting on ${open[0]!.title}${open.length > 1 ? ` +${open.length - 1}` : ''}` : ''
+})
+const assignedBy = computed(() => {
+  const by = props.task?.assigner_id
+  if (!assigneeId.value) return ''
+  if (!by || props.task?.assignee_id !== assigneeId.value || by === me.value?.id) return 'You'
+  return members.value.find((m) => m.user_id === by)?.name ?? 'Someone'
+})
+const assignee = computed(() => members.value.find((m) => m.user_id === assigneeId.value))
+const linking = ref(false)
 
 const assignerNote = computed(() => {
   if (!assigneeId.value) return ''
@@ -196,7 +220,9 @@ async function remove() {
   <component :is="page ? 'div' : Shell" v-bind="page ? {} : { title: editing ? 'Edit task' : 'New task', width: 586 }" @close="close">
     <form class="tm" :class="{ page }" @submit.prevent="save">
       <div v-if="page" class="row head">
-        <NuxtLink :to="projectLink" class="back"><Icon name="chevronLeft" :size="18" />{{ byId(projectId)?.name ?? 'Project' }}</NuxtLink>
+        <nav class="pcrumbs" aria-label="Where this task is">
+          <template v-for="(p, i) in crumbs" :key="p!.id"><span v-if="i" class="sep">/</span><NuxtLink :to="`/projects/${p!.id}`">{{ p!.name }}</NuxtLink></template>
+        </nav>
         <span class="savedmsg" :class="{ bad: error }">{{ error ? 'Not saved' : saving || dirty ? 'Saving…' : saved ? 'Saved' : '' }}</span>
       </div>
       <div v-else class="row head">
@@ -204,16 +230,94 @@ async function remove() {
         <NuxtLink v-if="editing" :to="`/tasks/${task!.id}`" class="olink full">Open as page</NuxtLink>
         <button class="x" type="button" aria-label="Close" @click="close"><Icon name="x" :size="20" /></button>
       </div>
+      <input ref="picker" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden @change="upload">
       <div class="fields">
         <div class="tmain">
         <label v-if="page" class="ptitle-wrap"><span class="sr-only">Title</span><textarea v-model="title" class="ptitle" rows="1" @keydown.enter.prevent /></label>
+        <div v-if="page" class="chips">
+          <span v-if="status" class="pchip"><span class="sdot" :style="{ background: status.color }" />{{ status.name }}</span>
+          <span v-if="dateChip" class="pchip">{{ dateChip }}</span>
+          <span v-if="waitingOn" class="pchip wait"><span class="truncate">{{ waitingOn }}</span></span>
+        </div>
         <label v-else class="f">Title <input v-model="title" class="input" autofocus></label>
         <div class="f">
           <span v-if="!page">Description <span class="opt">(optional)</span></span>
           <MarkdownEditor v-model="description" :project-id="projectId" :bare="page" :placeholder="page ? 'Write anything: steps, links, - [ ] checklists. Paste screenshots.' : 'What needs doing, links, screenshots…'" @uploaded="onUploaded" />
         </div>
         </div>
-        <div class="tside">
+        <div v-if="page" class="tside pside">
+          <div class="psec props">
+            <label class="prow">Status
+              <select v-model="statusId" class="pval">
+                <option v-for="s in statuses" :key="s.id" :value="s.id">{{ s.name }}</option>
+              </select>
+            </label>
+            <label class="prow">Assignee
+              <span class="pval-wrap"><Avatar v-if="assignee" :name="assignee.name" :color="personColor(assignee.user_id, members, me?.id)" size="sm" />
+                <select v-model="assigneeId" class="pval">
+                  <option value="">Nobody</option>
+                  <option v-for="m in members" :key="m.user_id" :value="m.user_id">{{ m.user_id === me?.id ? `${m.name} (you)` : m.name }}</option>
+                </select>
+              </span>
+            </label>
+            <div v-if="assignedBy" class="prow">Assigned by <span class="ptext">{{ assignedBy }}</span></div>
+            <label class="prow">Sub-project
+              <select v-model="projectId" class="pval">
+                <option v-for="p in places" :key="p.id" :value="p.id">{{ p.label }}</option>
+              </select>
+            </label>
+            <label class="prow">Start <input v-model="start" class="pval" type="date" :max="due || undefined"></label>
+            <label class="prow">Deadline <input v-model="due" class="pval" type="date" :min="start || undefined"></label>
+            <label class="prow wide">Picked for today <input v-model="isToday" class="check pcheck" type="checkbox"></label>
+          </div>
+          <div class="psec">
+            <p class="ph">Order</p>
+            <p class="phint">{{ blockedBy.length ? 'Starts once these are done. If they run late, its dates move along.' : 'Can start any time.' }}</p>
+            <p v-if="blockedBy.length" class="pk">After</p>
+            <div v-for="b in blockedBy" :key="b" class="prow-item" :class="{ isdone: taskOf(b)?.done }">
+              <Icon v-if="taskOf(b)?.done" name="check" :size="14" /><span v-else class="sdot" :style="{ background: statuses.find((s) => s.id === taskOf(b)?.status_id)?.color }" />
+              <NuxtLink :to="`/tasks/${b}`" class="truncate grow">{{ titleOf(b) }}</NuxtLink>
+              <span v-if="!taskOf(b)?.done && taskOf(b) && endOf(taskOf(b)!)" class="when">ends {{ shortDate(endOf(taskOf(b)!)!) }}</span>
+              <button type="button" :aria-label="`Stop waiting for ${titleOf(b)}`" @click="blockedBy = blockedBy.filter((x) => x !== b); moved = ''"><Icon name="x" :size="16" /></button>
+            </div>
+            <button v-if="!picking" type="button" class="plink" :disabled="!blockerOptions.length" @click="picking = true">+ Wait for another task</button>
+            <select v-else class="select psel" autofocus @change="addBlocker" @blur="picking = false">
+              <option value="">Pick the task it waits for</option>
+              <option v-for="t in blockerOptions" :key="t.id" :value="t.id">{{ t.title }}</option>
+            </select>
+            <p v-if="moved" class="moved">{{ moved }}</p>
+            <p class="pk">Then</p>
+            <div v-for="n in nextTasks" :key="n.id" class="prow-item">
+              <span class="sdot" :style="{ background: statuses.find((s) => s.id === n.status_id)?.color }" />
+              <NuxtLink :to="`/tasks/${n.id}`" class="truncate grow">{{ n.title }}</NuxtLink>
+              <button type="button" :aria-label="`${n.title} no longer waits for this`" @click="unlinkNext(n)"><Icon name="x" :size="16" /></button>
+            </div>
+            <p v-if="chainAdded.length" class="moved">Added: {{ chainAdded.join(' → ') }}</p>
+            <input v-model="nextTitle" class="input nextin" aria-label="Add the next step"
+              :placeholder="chainFrom?.id === task?.id ? 'Add the next step, then press Enter' : `Add a step after &quot;${chainFrom?.title}&quot;`"
+              @keydown.enter.prevent="addNext">
+          </div>
+          <div class="psec">
+            <p class="ph">Files</p>
+            <p v-if="!linked.length" class="phint">No files linked yet.</p>
+            <div v-for="d in linked" :key="d.key" class="prow-item doc">
+              <span class="kind" :class="d.kind">{{ d.kind }}</span>
+              <a :href="d.kind === 'MD' ? `/notes/${d.id}` : `/api/files/${d.id}`" :target="d.kind === 'MD' ? undefined : '_blank'" class="truncate grow">{{ d.name }}</a>
+              <button type="button" :aria-label="`Unlink ${d.name}`" @click="unlink(d)"><Icon name="x" :size="16" /></button>
+            </div>
+            <select v-if="linking" class="select psel" autofocus aria-label="Link a project document" @change="linkDoc" @blur="linking = false">
+              <option value="">Pick a project document</option>
+              <option v-for="d in docOptions" :key="d.key" :value="d.key">{{ d.kind }} · {{ d.name }}</option>
+            </select>
+            <div class="pbtns">
+              <button class="btn" type="button" :disabled="!docOptions.length" @click="linking = true">Link document</button>
+              <button class="btn" type="button" :disabled="uploading" @click="picker?.click()">{{ uploading ? 'Uploading…' : 'Upload' }}</button>
+            </div>
+          </div>
+          <p v-if="error" class="error psec">{{ error }}</p>
+          <button class="btn-text pdel" type="button" @click="remove">Delete task</button>
+        </div>
+        <div v-else class="tside">
         <div class="grid">
           <label class="f">Start date <input v-model="start" class="input" type="date" :max="due || undefined"></label>
           <label class="f">Deadline <input v-model="due" class="input" type="date" :min="start || undefined"></label>
@@ -273,7 +377,6 @@ async function remove() {
               <option v-for="d in docOptions" :key="d.key" :value="d.key">{{ d.kind }} · {{ d.name }}</option>
             </select>
             <button class="btn btn-lg" type="button" :disabled="uploading" @click="picker?.click()">{{ uploading ? 'Uploading…' : 'Upload' }}</button>
-            <input ref="picker" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden @change="upload">
           </div>
           <div v-if="linked.length" class="links">
             <span v-for="d in linked" :key="d.key" class="lchip doc"><span class="kind" :class="d.kind">{{ d.kind }}</span><span class="truncate">{{ d.name }}</span>
@@ -284,7 +387,6 @@ async function remove() {
         <label class="today"><input v-model="isToday" class="check" type="checkbox"> Picked for today</label>
         <p v-if="assignerNote" class="assigner"><Avatar :name="me?.name" :color="PALETTE[0]" size="sm" />{{ assignerNote }}</p>
         <p v-if="error" class="error">{{ error }}</p>
-        <button v-if="page" class="btn-text pdel" type="button" @click="remove">Delete task</button>
         </div>
       </div>
       <div v-if="!page" class="row foot">
@@ -314,13 +416,52 @@ async function remove() {
 .tm.page { margin: 0; }
 .page .head { padding: 0 0 10px; border: 0; }
 .back { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: var(--text-2); }
+/* Page header: Project / Sub-project, then the title and its chips. */
+.pcrumbs { display: flex; gap: 6px; font-size: 14px; color: var(--muted); }
+.pcrumbs a:hover { color: var(--text); }
+.pcrumbs .sep { color: var(--faint); }
+.page .head { justify-content: space-between; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 22px; }
+.pchip { display: inline-flex; align-items: center; gap: 7px; height: 30px; max-width: 100%; padding: 0 11px; border-radius: 8px; background: var(--chip); font-size: 14px; font-weight: 400; color: var(--text-2); }
+.pchip.wait { background: var(--warn-bg, #fff4e5); color: var(--warn-text); }
+.sdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+/* Details panel: label left, value right; sections split by lines. */
+.page .tside.pside { padding: 0; gap: 0; }
+.psec { padding: 18px 20px; display: flex; flex-direction: column; gap: 8px; }
+.psec + .psec { border-top: 1px solid var(--divider); }
+.props { gap: 2px; padding-top: 14px; padding-bottom: 14px; }
+.prow { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; min-height: 40px; font-size: 14px; font-weight: 400; color: var(--muted); }
+.pval, .pval-wrap { width: 100%; min-width: 0; height: 36px; border: 0; background: transparent; font: inherit; font-size: 15px; color: var(--text); border-radius: 8px; padding: 0 6px; }
+select.pval { appearance: none; padding-right: 24px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 6px center no-repeat; cursor: pointer; }
+.pval:hover, .pval:focus { background-color: var(--surface-sunk); outline: none; }
+.pval-wrap { display: flex; align-items: center; gap: 6px; padding: 0 0 0 6px; }
+.pval-wrap .pval { padding-left: 0; }
+.ptext { padding: 0 6px; font-size: 15px; color: var(--text); }
+.prow.wide { grid-template-columns: minmax(0, 1fr) auto; }
+.pcheck { justify-self: end; margin-right: 6px; }
+.ph { font-size: 14px; font-weight: 600; color: var(--text); }
+.phint { margin-top: -6px; font-size: 13px; line-height: 18px; color: var(--muted); }
+.pk { margin-top: 4px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.prow-item { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 8px 0 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); font-size: 14px; color: var(--text); }
+.prow-item a:hover { color: var(--link); }
+.prow-item.isdone { color: var(--muted); }
+.prow-item button { color: var(--muted); padding: 3px; border-radius: 5px; display: grid; place-items: center; }
+.prow-item button:hover { color: var(--text); background: var(--chip); }
+.prow-item.doc { padding-left: 6px; }
+.plink { align-self: flex-start; font-size: 14px; color: var(--link); padding: 2px 0; }
+.plink:disabled { color: var(--faint); }
+.psel { height: 40px; border-radius: 9px; font-size: 14px; }
+.pside .nextin { height: 40px; font-size: 14px; }
+.pbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pbtns .btn { height: 40px; font-size: 14px; }
+.pside .pdel { align-self: flex-start; margin: 0 20px 16px; font-size: 13px; }
 /* The details panel always sits on the right edge; the writing column keeps a readable width. */
 .page .fields { max-height: none; overflow: visible; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 40px; align-items: start; }
 .page .tmain { max-width: 820px; }
 .page .tside { padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; }
 .page .grid { grid-template-columns: minmax(0, 1fr); }
 .ptitle-wrap { display: block; }
-.ptitle { width: 100%; border: 0; background: none; resize: none; field-sizing: content; font: inherit; font-size: 26px; line-height: 33px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); padding: 2px 0; }
+.ptitle { width: 100%; border: 0; background: none; resize: none; field-sizing: content; font: inherit; font-size: 32px; line-height: 40px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); padding: 2px 0; }
 .ptitle:focus { outline: none; box-shadow: inset 0 -2px 0 var(--accent-soft-border); }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 18px; }
 .grid .select { width: 100%; height: 46px; border-radius: 10px; }
