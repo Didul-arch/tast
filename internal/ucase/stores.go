@@ -124,3 +124,11 @@ type IdentityProvider interface {
 type MarkdownRenderer interface {
 	Render(src string) (string, error)
 }
+
+type TokenStore interface {
+	Create(ctx context.Context, userID, name string, hash []byte, expiresAt time.Time) (domain.APIToken, error)
+	List(ctx context.Context, userID string) ([]domain.APIToken, error)
+	Count(ctx context.Context, userID string) (int, error)
+	Delete(ctx context.Context, userID, id string) error
+	Use(ctx context.Context, hash []byte) (string, time.Time, error)
+}

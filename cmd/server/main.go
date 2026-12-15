@@ -72,6 +72,7 @@ func run(log *slog.Logger) error {
 	statuses := repositories.NewStatusRepo(db)
 	notifications := repositories.NewNotificationRepo(db)
 	files := repositories.NewFileRepo(db)
+	tokens := repositories.NewTokenRepo(db)
 
 	var objects ucase.ObjectStore = storage.NewDisk(cfg.FilesDir)
 	if cfg.S3Enabled() {
@@ -93,6 +94,7 @@ func run(log *slog.Logger) error {
 	taskUcase := ucase.NewTaskUcase(db, tasks, members, statuses, activity, notifications)
 	noteUcase := ucase.NewNoteUcase(db, notes, members, activity, notifications, markdown.New())
 	viewUcase := ucase.NewViewUcase(views, members, activity, notifications)
+	tokenUcase := ucase.NewTokenUcase(tokens)
 	exportUcase := ucase.NewExportUcase(db, users, projects, members, tasks, notes, statuses, activity)
 
 	router := handler.NewRouter(handler.Deps{
@@ -109,6 +111,8 @@ func run(log *slog.Logger) error {
 		Views:         handler.NewViewHandler(log, viewUcase),
 		Export:        handler.NewExportHandler(log, exportUcase),
 		Files:         handler.NewFileHandler(log, fileUcase),
+		Tokens:        handler.NewTokenHandler(log, tokenUcase),
+		MCP:           handler.NewMCPHandler(log, tokenUcase, projectUcase, taskUcase, noteUcase, viewUcase),
 	})
 
 	srv := &http.Server{
