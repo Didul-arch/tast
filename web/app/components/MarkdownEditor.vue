@@ -39,7 +39,7 @@ async function pick(input: HTMLInputElement) {
     <div class="row tools">
       <p v-if="error" class="err grow">{{ error }}</p>
       <span v-else class="grow" />
-      <button type="button" class="link" :disabled="busy" @click="picker?.click()">{{ busy ? 'Uploading…' : 'Add image' }}</button>
+      <button type="button" class="link" :disabled="busy" @click="picker?.click()"><Icon v-if="bare" name="image" :size="16" />{{ busy ? 'Uploading…' : 'Add image' }}</button>
       <input ref="picker" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden @change="pick($event.target as HTMLInputElement)">
     </div>
   </div>
@@ -47,9 +47,12 @@ async function pick(input: HTMLInputElement) {
 
 <style scoped>
 .mde { display: flex; flex-direction: column; gap: 4px; font-weight: 400; }
-.bare :deep(.mdcode) { border: 0; background: none; box-shadow: none; min-height: 320px; }
-.bare :deep(.cm-content) { padding: 4px 0; }
-.bare :deep(.cm-editor) { font-size: 16px; }
+.mde.bare :deep(.mdcode) { border: 0; background: none; box-shadow: none; min-height: 160px; }
+.mde.bare :deep(.cm-content) { padding: 4px 0; }
+.mde.bare :deep(.cm-editor) { font-size: 17px; line-height: 1.72; }
+.bare .tools { flex-direction: row-reverse; justify-content: flex-end; margin-top: 18px; }
+.bare .link { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border: 1px dashed var(--faint); border-radius: 10px; font-size: 14px; color: var(--text-2); }
+.bare .link:hover { border-color: var(--accent); color: var(--accent-text); }
 .tools { gap: 8px; }
 .link { font-size: 13px; color: var(--muted); padding: 2px 0; }
 .link:hover { color: var(--link); }
