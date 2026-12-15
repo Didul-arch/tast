@@ -12,7 +12,9 @@ const route = useRoute()
 const title = ref('')
 const body = ref('')
 // Everything lives in a project: the one on screen, else the last one used, else the first (D11).
-const here = route.path.startsWith('/projects/') ? route.params.id as string : ''
+// The project on screen: a project page, or the project of the open note.
+const noteProject = useState<string>('note-project', () => '')
+const here = route.path.startsWith('/projects/') ? route.params.id as string : route.path.startsWith('/notes/') ? noteProject.value : ''
 const projectId = ref<ID>([here, last.value].find((id) => id && byId(id)) || pickable.value[0]?.id || '')
 const due = ref('') // YYYY-MM-DD, '' for none
 const dueMenu = ref<{ close: () => void }>()

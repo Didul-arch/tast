@@ -23,6 +23,8 @@ const byline = computed(() => {
   const who = note.value.author_id === me.value?.id ? 'you' : (author.value?.name ?? 'someone')
   return `Written by ${who}, edited ${ago(note.value.updated_at)}`
 })
+const noteProject = useState<string>('note-project', () => '')
+watchEffect(() => { noteProject.value = note.value?.project_id ?? '' })
 const parentName = computed(() => pathOf(note.value?.project_id))
 const parentLink = computed(() => `/projects/${note.value?.project_id}`)
 

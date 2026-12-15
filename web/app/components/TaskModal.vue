@@ -160,7 +160,7 @@ async function remove() {
         </div>
         <div v-if="blockedBy.length" class="links">
           <span class="lhint">Can start once these are done:</span>
-          <span v-for="b in blockedBy" :key="b" class="lchip">{{ titleOf(b) }}
+          <span v-for="b in blockedBy" :key="b" class="lchip"><span class="truncate">{{ titleOf(b) }}</span>
             <button type="button" :aria-label="`Remove ${titleOf(b)}`" @click="blockedBy = blockedBy.filter((x) => x !== b)"><Icon name="x" :size="14" /></button>
           </span>
         </div>
@@ -174,7 +174,7 @@ async function remove() {
             <input ref="picker" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden @change="upload">
           </div>
           <div v-if="linked.length" class="links">
-            <span v-for="d in linked" :key="d.key" class="lchip doc"><span class="kind" :class="d.kind">{{ d.kind }}</span>{{ d.name }}
+            <span v-for="d in linked" :key="d.key" class="lchip doc"><span class="kind" :class="d.kind">{{ d.kind }}</span><span class="truncate">{{ d.name }}</span>
               <button type="button" :aria-label="`Unlink ${d.name}`" @click="unlink(d)"><Icon name="x" :size="14" /></button>
             </span>
           </div>
@@ -207,17 +207,20 @@ async function remove() {
 .today { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-2); }
 .links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: -4px; }
 .lhint { width: 100%; font-size: 14px; color: var(--muted); }
-.lchip { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 11px; border-radius: 999px; background: var(--chip); font-size: 14px; color: var(--text); font-weight: 400; }
+.lchip > :not(button) { min-width: 0; }
+.lchip { max-width: 100%; overflow: hidden; white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 11px; border-radius: 999px; background: var(--chip); font-size: 14px; color: var(--text); font-weight: 400; }
 .lchip.doc { border-radius: 8px; background: var(--surface); border: 1px solid var(--border); padding-left: 6px; }
 .lchip button { color: var(--muted); display: grid; place-items: center; padding: 3px; border-radius: 4px; }
 .lchip button:hover { color: var(--text); background: var(--chip); }
 .filerow { gap: 10px; }
 .filerow .select { height: 46px; border-radius: 10px; min-width: 0; }
-.fields { max-height: calc(100vh - 220px); overflow-y: auto; }
+.fields { max-height: calc(100dvh - 220px); overflow-y: auto; }
 .assigner { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
 .error { color: var(--warn-text); font-size: 13px; }
 .foot { gap: 10px; padding: 14px 22px; border-top: 1px solid var(--divider); }
 @media (max-width: 767px) {
-  .grid { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .fields { max-height: calc(100dvh - 180px); padding: 16px 18px; }
+  .head, .foot { padding-left: 18px; padding-right: 18px; }
 }
 </style>
