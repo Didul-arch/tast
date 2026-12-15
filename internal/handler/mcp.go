@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -19,7 +20,8 @@ import (
 // MCP: lets an AI assistant (Claude Code, Claude Desktop) read and plan a user's projects.
 // A personal access token from Settings says who it acts as; every tool goes through the same
 // use cases as the web app, so access rules, activity and notifications are unchanged.
-// There are no delete tools on purpose: deleting stays in the app.
+// Answers are kept short to save the model's tokens: writes return ids, titles and dates, and
+// the tasks that moved on their own; descriptions come only from get_task.
 
 type TokenVerifier interface {
 	Verify(ctx context.Context, token string) (string, time.Time, error)
@@ -29,12 +31,15 @@ const mcpInstructions = `Tast is a progress tracker for small groups: projects (
 tasks with custom statuses, start dates, deadlines and an order (a task can wait for other tasks),
 and Markdown notes. You act as the user who made the access token, with the same access as them.
 
-Start with list_projects, then get_project for ids of tasks, statuses and members.
+Start with list_projects, then get_project for ids of tasks, statuses and members. get_project
+leaves out descriptions; read one with get_task. Filter big projects (status, assignee, dates).
 Dates are YYYY-MM-DD. Statuses are given by name. Assignees by name, email or user id.
 To plan work, prefer create_steps: each step waits for the one before and starts after it.
+For many similar changes use update_tasks (one call) instead of update_task over and over.
 When a task runs late, the tasks waiting for it move later on their own; nothing moves earlier.
+Write tools answer with "shifted": the other tasks that moved, with their new dates.
 Changes are recorded under the user's name and teammates are notified as usual, so only make
-changes the user asked for. Deleting is not possible here; tell the user to do it in the app.`
+changes the user asked for. delete_task cannot be undone: ask the user before deleting.`
 
 // MCPHandler serves MCP over streamable HTTP. Stateless: each request stands alone.
 type MCPHandler struct {
@@ -42,10 +47,10 @@ type MCPHandler struct {
 	server http.Handler
 }
 
-func NewMCPHandler(log *slog.Logger, tokens TokenVerifier, projects ProjectUcase, tasks TaskUcase, notes NoteUcase, views ViewUcase) *MCPHandler {
+func NewMCPHandler(log *slog.Logger, tokens TokenVerifier, projects ProjectUcase, tasks TaskUcase, notes NoteUcase, files FileUcase, views ViewUcase) *MCPHandler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "tast", Title: "Tast", Version: "1.0.0"},
 		&mcp.ServerOptions{Instructions: mcpInstructions})
-	t := &mcpTools{log: log, projects: projects, tasks: tasks, notes: notes, views: views}
+	t := &mcpTools{log: log, projects: projects, tasks: tasks, notes: notes, files: files, views: views}
 	t.register(s)
 
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s },
@@ -78,6 +83,7 @@ type mcpTools struct {
 	projects ProjectUcase
 	tasks    TaskUcase
 	notes    NoteUcase
+	files    FileUcase
 	views    ViewUcase
 }
 
@@ -88,15 +94,13 @@ func userOf(req *mcp.CallToolRequest) string { return req.Extra.TokenInfo.UserID
 func add[In, Out any](s *mcp.Server, log *slog.Logger, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
 	mcp.AddTool(s, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		res, out, err := h(ctx, req, in)
-		switch {
-		case err == nil, errors.Is(err, consts.ErrInvalidInput):
-		case errors.Is(err, consts.ErrNotFound):
-			err = fmt.Errorf("not found, or not in a project you are part of")
-		case errors.Is(err, consts.ErrForbidden):
-			err = fmt.Errorf("you are not allowed to do that in this project")
-		default:
-			log.ErrorContext(ctx, "mcp tool failed", "tool", t.Name, "err", err)
-			err = fmt.Errorf("something went wrong on the server")
+		if err != nil {
+			if msg := mcpError(err); msg == "something went wrong on the server" {
+				log.ErrorContext(ctx, "mcp tool failed", "tool", t.Name, "err", err)
+				err = errors.New(msg)
+			} else if !errors.Is(err, consts.ErrInvalidInput) {
+				err = errors.New(msg)
+			}
 		}
 		return res, out, err
 	})
@@ -132,9 +136,11 @@ type taskOut struct {
 
 // projectCtx is what turns ids into names for one top-level project.
 type projectCtx struct {
+	root     string
 	statuses []domain.Status
 	members  []domain.Member
 	titles   map[string]string
+	tasks    []domain.Task // every task of the top-level project, sub-projects included
 }
 
 func (c projectCtx) task(t domain.Task) taskOut {
@@ -175,24 +181,79 @@ func (c projectCtx) memberName(id string) string {
 	return id
 }
 
+// context loads names for the top-level project that projectID is in (or is): tasks can wait
+// for tasks anywhere in it, so titles come from the whole tree.
 func (m *mcpTools) context(ctx context.Context, userID, projectID string) (projectCtx, error) {
 	var c projectCtx
-	var err error
+	p, err := m.projects.Get(ctx, userID, projectID)
+	if err != nil {
+		return c, err
+	}
+	c.root = p.ID
+	if p.ParentID != nil {
+		c.root = *p.ParentID
+	}
 	if c.statuses, err = m.projects.Statuses(ctx, userID, projectID); err != nil {
 		return c, err
 	}
 	if c.members, err = m.projects.Members(ctx, userID, projectID); err != nil {
 		return c, err
 	}
-	all, err := m.tasks.ListByProject(ctx, userID, projectID)
-	if err != nil {
+	if c.tasks, err = m.tasks.ListByProject(ctx, userID, c.root); err != nil {
 		return c, err
 	}
-	c.titles = make(map[string]string, len(all))
-	for _, t := range all {
+	c.titles = make(map[string]string, len(c.tasks))
+	for _, t := range c.tasks {
 		c.titles[t.ID] = t.Title
 	}
 	return c, nil
+}
+
+// brief is how write tools answer: enough to refer to a task again, no description.
+type brief struct {
+	ID        string  `json:"id"`
+	Title     string  `json:"title"`
+	StartDate *string `json:"start_date,omitempty"`
+	DueDate   *string `json:"due_date,omitempty"`
+}
+
+func briefOf(t domain.Task) brief {
+	return brief{ID: t.ID, Title: t.Title, StartDate: day(t.StartDate), DueDate: day(t.DueDate)}
+}
+
+type writeOut struct {
+	Tasks   []brief `json:"tasks"`
+	Shifted []brief `json:"shifted,omitempty" jsonschema:"other tasks whose dates moved because of this, with their new dates"`
+}
+
+// shifted lists tasks of root, other than the ones in skip, whose dates differ from before.
+func (m *mcpTools) shifted(ctx context.Context, userID, root string, before []domain.Task, skip map[string]bool) ([]brief, error) {
+	after, err := m.tasks.ListByProject(ctx, userID, root)
+	if err != nil {
+		return nil, err
+	}
+	was := make(map[string]brief, len(before))
+	for _, t := range before {
+		was[t.ID] = briefOf(t)
+	}
+	var out []brief
+	for _, t := range after {
+		b, old := briefOf(t), was[t.ID]
+		if skip[t.ID] || old.ID == "" {
+			continue
+		}
+		if str(b.StartDate) != str(old.StartDate) || str(b.DueDate) != str(old.DueDate) {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+func str(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // ---- Input helpers ----
@@ -263,7 +324,15 @@ type projectCard struct {
 }
 
 type projectIn struct {
-	ProjectID string `json:"project_id" jsonschema:"a project or sub-project id"`
+	ProjectID           string `json:"project_id" jsonschema:"a project or sub-project id"`
+	IncludeDescriptions bool   `json:"include_descriptions,omitempty" jsonschema:"also send each task's description (long); default false, use get_task for one"`
+	Status              string `json:"status,omitempty" jsonschema:"only tasks with this status name"`
+	Assignee            string `json:"assignee,omitempty" jsonschema:"only tasks of this member (name, email or id); 'nobody' for unassigned"`
+	Done                *bool  `json:"done,omitempty" jsonschema:"only done (true) or open (false) tasks"`
+	DueFrom             string `json:"due_from,omitempty" jsonschema:"only tasks due on or after this day, YYYY-MM-DD"`
+	DueTo               string `json:"due_to,omitempty" jsonschema:"only tasks due on or before this day, YYYY-MM-DD"`
+	Limit               int    `json:"limit,omitempty" jsonschema:"most tasks to send, default 100"`
+	Offset              int    `json:"offset,omitempty" jsonschema:"skip this many tasks (paging)"`
 }
 type projectOut struct {
 	ID          string         `json:"id"`
@@ -275,6 +344,8 @@ type projectOut struct {
 	Statuses    []statusOut    `json:"statuses"`
 	Members     []memberOut    `json:"members"`
 	Tasks       []taskOut      `json:"tasks"`
+	TaskCount   int            `json:"matching_tasks" jsonschema:"tasks matching the filters, sent or not"`
+	NextOffset  *int           `json:"next_offset,omitempty" jsonschema:"pass as offset for the next page"`
 	Notes       []noteListItem `json:"notes"`
 }
 type statusOut struct {
@@ -343,8 +414,39 @@ type createStepsIn struct {
 	Assignee  string   `json:"assignee,omitempty" jsonschema:"member name, email or user id for every step"`
 	Steps     []stepIn `json:"steps" jsonschema:"in order; each waits for the one before"`
 }
-type tasksOut struct {
-	Tasks []taskOut `json:"tasks"`
+type taskIn struct {
+	TaskID string `json:"task_id"`
+}
+type taskDetail struct {
+	taskOut
+	WaitedBy []ref    `json:"waited_by,omitempty" jsonschema:"tasks that wait for this one"`
+	Docs     []docOut `json:"documents,omitempty" jsonschema:"linked notes (read with get_note) and files (read with get_file)"`
+}
+type docOut struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind" jsonschema:"note or file"`
+	Name string `json:"name"`
+}
+type updateTasksIn struct {
+	Updates []updateTaskIn `json:"updates" jsonschema:"one entry per task; only the fields given change"`
+}
+type batchOut struct {
+	Updated []brief    `json:"updated"`
+	Failed  []failItem `json:"failed,omitempty"`
+	Shifted []brief    `json:"shifted,omitempty" jsonschema:"other tasks whose dates moved because of these changes"`
+}
+type failItem struct {
+	TaskID string `json:"task_id"`
+	Error  string `json:"error"`
+}
+type subProjectIn struct {
+	ParentID    string `json:"parent_id" jsonschema:"the top-level project it goes in"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Deadline    string `json:"deadline,omitempty" jsonschema:"YYYY-MM-DD"`
+}
+type fileIn struct {
+	FileID string `json:"file_id"`
 }
 
 type updateTaskIn struct {
@@ -375,7 +477,11 @@ func (m *mcpTools) register(s *mcp.Server) {
 	add(s, m.log, &mcp.Tool{Name: "list_projects", Annotations: readOnly,
 		Description: "Every project the user is in: progress, deadline, next open task, sub-projects and people."}, m.listProjects)
 	add(s, m.log, &mcp.Tool{Name: "get_project", Annotations: readOnly,
-		Description: "One project with its sub-projects, statuses, members, every task (status, assignee, dates, what it waits for) and note titles."}, m.getProject)
+		Description: "One project with its sub-projects, statuses, members, note titles and its tasks (status, assignee, dates, what each waits for), without descriptions unless asked. Filter by status, assignee, done or due dates; pages of 100."}, m.getProject)
+	add(s, m.log, &mcp.Tool{Name: "get_task", Annotations: readOnly,
+		Description: "One task in full: description, what it waits for, what waits for it, linked documents."}, m.getTask)
+	add(s, m.log, &mcp.Tool{Name: "get_file", Annotations: readOnly,
+		Description: "An uploaded file linked to a task or project: images come back as images, PDFs as documents."}, m.getFile)
 	add(s, m.log, &mcp.Tool{Name: "search", Annotations: readOnly,
 		Description: "Find tasks and notes by words in their title or text, across the user's projects."}, m.search)
 	add(s, m.log, &mcp.Tool{Name: "get_note", Annotations: readOnly,
@@ -390,7 +496,13 @@ func (m *mcpTools) register(s *mcp.Server) {
 	add(s, m.log, &mcp.Tool{Name: "create_steps", Annotations: additive,
 		Description: "Add tasks in order: each waits for the one before and, without dates of its own, starts the day after it ends. Use it to break work into steps."}, m.createSteps)
 	add(s, m.log, &mcp.Tool{Name: "update_task", Annotations: changes,
-		Description: "Change a task: only the fields given change. Moving a deadline later also moves the tasks waiting for it."}, m.updateTask)
+		Description: "Change a task: only the fields given change. Moving a deadline later also moves the tasks waiting for it; those come back in shifted."}, m.updateTask)
+	add(s, m.log, &mcp.Tool{Name: "update_tasks", Annotations: changes,
+		Description: "Change many tasks in one call (same fields as update_task, per task). Each is applied on its own: failures are listed, the rest still happen."}, m.updateTasks)
+	add(s, m.log, &mcp.Tool{Name: "delete_task", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(false)},
+		Description: "Delete a task for good. Tasks that waited for it stop waiting. Ask the user first."}, m.deleteTask)
+	add(s, m.log, &mcp.Tool{Name: "create_sub_project", Annotations: additive,
+		Description: "Add a sub-project under a top-level project (one level deep)."}, m.createSubProject)
 	add(s, m.log, &mcp.Tool{Name: "create_note", Annotations: additive,
 		Description: "Add a Markdown note to a project."}, m.createNote)
 	add(s, m.log, &mcp.Tool{Name: "append_to_note", Annotations: additive,
@@ -469,8 +581,30 @@ func (m *mcpTools) getProject(ctx context.Context, req *mcp.CallToolRequest, in 
 	if err != nil {
 		return nil, out, err
 	}
+	keep, err := pc.filter(in)
+	if err != nil {
+		return nil, out, err
+	}
+	limit := in.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
 	for _, t := range tasks {
-		out.Tasks = append(out.Tasks, pc.task(t))
+		if !keep(t) {
+			continue
+		}
+		out.TaskCount++
+		if out.TaskCount <= in.Offset || len(out.Tasks) >= limit {
+			continue
+		}
+		o := pc.task(t)
+		if !in.IncludeDescriptions {
+			o.Description = nil
+		}
+		out.Tasks = append(out.Tasks, o)
+	}
+	if next := in.Offset + len(out.Tasks); next < out.TaskCount {
+		out.NextOffset = &next
 	}
 	notes, err := m.notes.ListByProject(ctx, uid, in.ProjectID)
 	if err != nil {
@@ -480,6 +614,113 @@ func (m *mcpTools) getProject(ctx context.Context, req *mcp.CallToolRequest, in 
 		out.Notes = append(out.Notes, noteListItem{ID: n.ID, Title: n.Title, ProjectID: n.ProjectID, UpdatedAt: n.UpdatedAt})
 	}
 	return nil, out, nil
+}
+
+// filter turns get_project's filters into a test for one task.
+func (c projectCtx) filter(in projectIn) (func(domain.Task) bool, error) {
+	var status string
+	var err error
+	if in.Status != "" {
+		if status, err = c.statusID(in.Status); err != nil {
+			return nil, err
+		}
+	}
+	var who *string
+	nobody := strings.EqualFold(strings.TrimSpace(in.Assignee), "nobody")
+	if in.Assignee != "" && !nobody {
+		if who, err = c.memberID(in.Assignee); err != nil {
+			return nil, err
+		}
+	}
+	from, err := parseDay(in.DueFrom, "due_from")
+	if err != nil {
+		return nil, err
+	}
+	to, err := parseDay(in.DueTo, "due_to")
+	if err != nil {
+		return nil, err
+	}
+	return func(t domain.Task) bool {
+		switch {
+		case status != "" && t.StatusID != status,
+			in.Done != nil && t.Done != *in.Done,
+			nobody && t.AssigneeID != nil,
+			who != nil && (t.AssigneeID == nil || *t.AssigneeID != *who),
+			(from != nil || to != nil) && t.DueDate == nil,
+			from != nil && t.DueDate.Before(from.Time),
+			to != nil && t.DueDate.After(to.Time):
+			return false
+		}
+		return true
+	}, nil
+}
+
+func (m *mcpTools) getTask(ctx context.Context, req *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, taskDetail, error) {
+	uid := userOf(req)
+	t, err := m.tasks.Get(ctx, uid, in.TaskID)
+	if err != nil {
+		return nil, taskDetail{}, err
+	}
+	pc, err := m.context(ctx, uid, *t.ProjectID)
+	if err != nil {
+		return nil, taskDetail{}, err
+	}
+	out := taskDetail{taskOut: pc.task(t)}
+	for _, o := range pc.tasks {
+		for _, b := range o.BlockedBy {
+			if b == t.ID {
+				out.WaitedBy = append(out.WaitedBy, ref{ID: o.ID, Title: o.Title})
+			}
+		}
+	}
+	if len(t.NoteIDs)+len(t.FileIDs) > 0 {
+		notes, err := m.notes.ListByProject(ctx, uid, pc.root)
+		if err != nil {
+			return nil, out, err
+		}
+		files, err := m.files.ListByProject(ctx, uid, pc.root)
+		if err != nil {
+			return nil, out, err
+		}
+		for _, n := range notes {
+			if contains(t.NoteIDs, n.ID) {
+				out.Docs = append(out.Docs, docOut{ID: n.ID, Kind: "note", Name: n.Title})
+			}
+		}
+		for _, f := range files {
+			if contains(t.FileIDs, f.ID) {
+				out.Docs = append(out.Docs, docOut{ID: f.ID, Kind: "file", Name: f.Name})
+			}
+		}
+	}
+	return nil, out, nil
+}
+
+func contains(list []string, id string) bool {
+	for _, x := range list {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+// getFile sends a file as MCP content: images as images, anything else (PDFs) as a resource.
+func (m *mcpTools) getFile(ctx context.Context, req *mcp.CallToolRequest, in fileIn) (*mcp.CallToolResult, any, error) {
+	f, body, err := m.files.Open(ctx, userOf(req), in.FileID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer body.Close()
+	data, err := io.ReadAll(io.LimitReader(body, consts.FileMaxBytes+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	var c mcp.Content = &mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: "tast://files/" + f.ID, MIMEType: f.Mime, Blob: data}}
+	if strings.HasPrefix(f.Mime, "image/") {
+		c = &mcp.ImageContent{MIMEType: f.Mime, Data: data}
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: f.Name}, c}}, nil, nil
 }
 
 func (m *mcpTools) search(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, any, error) {
@@ -552,11 +793,11 @@ func (m *mcpTools) listInbox(ctx context.Context, req *mcp.CallToolRequest, _ st
 	return nil, map[string]any{"notifications": out}, nil
 }
 
-func (m *mcpTools) createTask(ctx context.Context, req *mcp.CallToolRequest, in createTaskIn) (*mcp.CallToolResult, taskOut, error) {
+func (m *mcpTools) createTask(ctx context.Context, req *mcp.CallToolRequest, in createTaskIn) (*mcp.CallToolResult, writeOut, error) {
 	uid := userOf(req)
 	pc, err := m.context(ctx, uid, in.ProjectID)
 	if err != nil {
-		return nil, taskOut{}, err
+		return nil, writeOut{}, err
 	}
 	nt := domain.NewTask{Title: in.Title, ProjectID: &in.ProjectID, IsToday: in.Today, BlockedBy: in.WaitsFor}
 	if in.Description != "" {
@@ -564,48 +805,48 @@ func (m *mcpTools) createTask(ctx context.Context, req *mcp.CallToolRequest, in 
 	}
 	if in.Status != "" {
 		if nt.StatusID, err = pc.statusID(in.Status); err != nil {
-			return nil, taskOut{}, err
+			return nil, writeOut{}, err
 		}
 	}
 	if nt.AssigneeID, err = pc.memberID(in.Assignee); err != nil {
-		return nil, taskOut{}, err
+		return nil, writeOut{}, err
 	}
 	if nt.StartDate, err = parseDay(in.StartDate, consts.FieldStart); err != nil {
-		return nil, taskOut{}, err
+		return nil, writeOut{}, err
 	}
 	if nt.DueDate, err = parseDay(in.DueDate, consts.FieldDueDate); err != nil {
-		return nil, taskOut{}, err
+		return nil, writeOut{}, err
 	}
 	t, err := m.tasks.Create(ctx, uid, nt)
 	if err != nil {
-		return nil, taskOut{}, err
+		return nil, writeOut{}, err
 	}
-	pc.titles[t.ID] = t.Title
-	return nil, pc.task(t), nil
+	sh, err := m.shifted(ctx, uid, pc.root, pc.tasks, map[string]bool{t.ID: true})
+	return nil, writeOut{Tasks: []brief{briefOf(t)}, Shifted: sh}, err
 }
 
-func (m *mcpTools) createSteps(ctx context.Context, req *mcp.CallToolRequest, in createStepsIn) (*mcp.CallToolResult, tasksOut, error) {
+func (m *mcpTools) createSteps(ctx context.Context, req *mcp.CallToolRequest, in createStepsIn) (*mcp.CallToolResult, writeOut, error) {
 	uid := userOf(req)
 	if len(in.Steps) == 0 {
-		return nil, tasksOut{}, fmt.Errorf("%w: give at least one step", consts.ErrInvalidInput)
+		return nil, writeOut{}, fmt.Errorf("%w: give at least one step", consts.ErrInvalidInput)
 	}
 	pc, err := m.context(ctx, uid, in.ProjectID)
 	if err != nil {
-		return nil, tasksOut{}, err
+		return nil, writeOut{}, err
 	}
 	assignee, err := pc.memberID(in.Assignee)
 	if err != nil {
-		return nil, tasksOut{}, err
+		return nil, writeOut{}, err
 	}
 	var prev *domain.Task
 	if in.After != "" {
 		t, err := m.tasks.Get(ctx, uid, in.After)
 		if err != nil {
-			return nil, tasksOut{}, err
+			return nil, writeOut{}, err
 		}
 		prev = &t
 	}
-	out := tasksOut{Tasks: []taskOut{}}
+	out := writeOut{Tasks: []brief{}}
 	for i, st := range in.Steps {
 		nt := domain.NewTask{Title: st.Title, ProjectID: &in.ProjectID, AssigneeID: assignee}
 		if st.Description != "" {
@@ -631,7 +872,7 @@ func (m *mcpTools) createSteps(ctx context.Context, req *mcp.CallToolRequest, in
 			return nil, out, fmt.Errorf("step %d (%d added before it): %w", i+1, i, err)
 		}
 		pc.titles[t.ID] = t.Title
-		out.Tasks = append(out.Tasks, pc.task(t))
+		out.Tasks = append(out.Tasks, briefOf(t))
 		prev = &t
 	}
 	return nil, out, nil
@@ -657,16 +898,8 @@ func startAfter(prev domain.Task, start, due *domain.Date) *domain.Date {
 	return &next
 }
 
-func (m *mcpTools) updateTask(ctx context.Context, req *mcp.CallToolRequest, in updateTaskIn) (*mcp.CallToolResult, taskOut, error) {
-	uid := userOf(req)
-	cur, err := m.tasks.Get(ctx, uid, in.TaskID)
-	if err != nil {
-		return nil, taskOut{}, err
-	}
-	pc, err := m.context(ctx, uid, *cur.ProjectID)
-	if err != nil {
-		return nil, taskOut{}, err
-	}
+// patch turns update_task's fields into a TaskPatch, with names resolved in pc.
+func (c projectCtx) patch(in updateTaskIn) (domain.TaskPatch, error) {
 	p := domain.TaskPatch{Title: in.Title, Done: in.Done, IsToday: in.Today, BlockedBy: in.WaitsFor}
 	if in.Description != nil {
 		p.Description = domain.Optional[string]{Set: true}
@@ -675,16 +908,16 @@ func (m *mcpTools) updateTask(ctx context.Context, req *mcp.CallToolRequest, in 
 		}
 	}
 	if in.Status != nil {
-		id, err := pc.statusID(*in.Status)
+		id, err := c.statusID(*in.Status)
 		if err != nil {
-			return nil, taskOut{}, err
+			return p, err
 		}
 		p.StatusID = &id
 	}
 	if in.Assignee != nil {
-		id, err := pc.memberID(*in.Assignee)
+		id, err := c.memberID(*in.Assignee)
 		if err != nil {
-			return nil, taskOut{}, err
+			return p, err
 		}
 		p.AssigneeID = domain.Optional[string]{Set: true, Value: id}
 	}
@@ -698,18 +931,122 @@ func (m *mcpTools) updateTask(ctx context.Context, req *mcp.CallToolRequest, in 
 		}
 		v, err := parseDay(*d.in, d.field)
 		if err != nil {
-			return nil, taskOut{}, err
+			return p, err
 		}
 		*d.out = domain.Optional[domain.Date]{Set: true, Value: v}
 	}
 	if in.ProjectID != nil {
 		p.ProjectID = domain.Optional[string]{Set: true, Value: in.ProjectID}
 	}
-	t, err := m.tasks.Update(ctx, uid, in.TaskID, p)
+	return p, nil
+}
+
+func (m *mcpTools) updateTask(ctx context.Context, req *mcp.CallToolRequest, in updateTaskIn) (*mcp.CallToolResult, writeOut, error) {
+	out, err := m.update(ctx, userOf(req), []updateTaskIn{in})
 	if err != nil {
-		return nil, taskOut{}, err
+		return nil, writeOut{}, err
 	}
-	return nil, pc.task(t), nil
+	if len(out.Failed) > 0 {
+		return nil, writeOut{}, errors.New(out.Failed[0].Error)
+	}
+	return nil, writeOut{Tasks: out.Updated, Shifted: out.Shifted}, nil
+}
+
+func (m *mcpTools) updateTasks(ctx context.Context, req *mcp.CallToolRequest, in updateTasksIn) (*mcp.CallToolResult, batchOut, error) {
+	if len(in.Updates) == 0 || len(in.Updates) > 100 {
+		return nil, batchOut{}, fmt.Errorf("%w: give 1 to 100 updates", consts.ErrInvalidInput)
+	}
+	out, err := m.update(ctx, userOf(req), in.Updates)
+	return nil, out, err
+}
+
+// update applies each change on its own, then reports which other tasks moved because of them.
+func (m *mcpTools) update(ctx context.Context, uid string, ins []updateTaskIn) (batchOut, error) {
+	out := batchOut{Updated: []brief{}}
+	pcs := map[string]projectCtx{} // by top-level project, loaded once with the dates as they were
+	touched := map[string]bool{}
+	for _, in := range ins {
+		fail := func(err error) { out.Failed = append(out.Failed, failItem{TaskID: in.TaskID, Error: mcpError(err)}) }
+		cur, err := m.tasks.Get(ctx, uid, in.TaskID)
+		if err != nil {
+			fail(err)
+			continue
+		}
+		pc, ok := pcs[*cur.ProjectID]
+		if !ok {
+			if pc, err = m.context(ctx, uid, *cur.ProjectID); err != nil {
+				fail(err)
+				continue
+			}
+			pcs[*cur.ProjectID], pcs[pc.root] = pc, pc
+		}
+		p, err := pc.patch(in)
+		if err != nil {
+			fail(err)
+			continue
+		}
+		t, err := m.tasks.Update(ctx, uid, in.TaskID, p)
+		if err != nil {
+			fail(err)
+			continue
+		}
+		touched[t.ID] = true
+		out.Updated = append(out.Updated, briefOf(t))
+	}
+	seen := map[string]bool{}
+	for _, pc := range pcs {
+		if seen[pc.root] {
+			continue
+		}
+		seen[pc.root] = true
+		sh, err := m.shifted(ctx, uid, pc.root, pc.tasks, touched)
+		if err != nil {
+			return out, err
+		}
+		out.Shifted = append(out.Shifted, sh...)
+	}
+	return out, nil
+}
+
+// mcpError is the text a model sees for a failed change (as in add, for one item of a batch).
+func mcpError(err error) string {
+	switch {
+	case errors.Is(err, consts.ErrInvalidInput):
+		return err.Error()
+	case errors.Is(err, consts.ErrNotFound):
+		return "not found, or not in a project you are part of"
+	case errors.Is(err, consts.ErrForbidden):
+		return "you are not allowed to do that in this project"
+	}
+	return "something went wrong on the server"
+}
+
+func (m *mcpTools) deleteTask(ctx context.Context, req *mcp.CallToolRequest, in taskIn) (*mcp.CallToolResult, any, error) {
+	uid := userOf(req)
+	t, err := m.tasks.Get(ctx, uid, in.TaskID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := m.tasks.Delete(ctx, uid, in.TaskID); err != nil {
+		return nil, nil, err
+	}
+	return nil, map[string]any{"deleted": ref{ID: t.ID, Title: t.Title}}, nil
+}
+
+func (m *mcpTools) createSubProject(ctx context.Context, req *mcp.CallToolRequest, in subProjectIn) (*mcp.CallToolResult, any, error) {
+	np := domain.NewProject{Name: in.Name, ParentID: &in.ParentID}
+	if in.Description != "" {
+		np.Description = &in.Description
+	}
+	var err error
+	if np.Deadline, err = parseDay(in.Deadline, consts.FieldDeadline); err != nil {
+		return nil, nil, err
+	}
+	p, err := m.projects.Create(ctx, userOf(req), np)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, map[string]any{"sub_project": ref{ID: p.ID, Title: p.Name}, "parent_id": in.ParentID}, nil
 }
 
 func (m *mcpTools) createNote(ctx context.Context, req *mcp.CallToolRequest, in createNoteIn) (*mcp.CallToolResult, noteListItem, error) {

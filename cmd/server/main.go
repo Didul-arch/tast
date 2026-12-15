@@ -112,7 +112,7 @@ func run(log *slog.Logger) error {
 		Export:        handler.NewExportHandler(log, exportUcase),
 		Files:         handler.NewFileHandler(log, fileUcase),
 		Tokens:        handler.NewTokenHandler(log, tokenUcase),
-		MCP:           handler.NewMCPHandler(log, tokenUcase, projectUcase, taskUcase, noteUcase, viewUcase),
+		MCP:           handler.NewMCPHandler(log, tokenUcase, projectUcase, taskUcase, noteUcase, fileUcase, viewUcase),
 	})
 
 	srv := &http.Server{

@@ -34,9 +34,11 @@ Make a token in **Settings → AI assistants**, then:
 claude mcp add --transport http tast https://tast.didul.site/mcp --header "Authorization: Bearer tast_..."
 ```
 
-Tools: `list_projects`, `get_project`, `search`, `get_note`, `list_today`, `list_inbox` (read) and
-`create_task`, `create_steps`, `update_task`, `create_note`, `append_to_note` (write). Nothing can be
-deleted over MCP. Code: `internal/handler/mcp.go`; tokens are stored hashed and work for a year.
+Tools: `list_projects`, `get_project` (filters and pages; no descriptions unless asked), `get_task`,
+`get_note`, `get_file`, `search`, `list_today`, `list_inbox` (read); `create_task`, `create_steps`,
+`update_task`, `update_tasks` (batch), `create_sub_project`, `create_note`, `append_to_note` (write);
+`delete_task`. Writes answer briefly (id, title, dates) plus `shifted`: other tasks whose dates
+moved because of the change. Code: `internal/handler/mcp.go`; tokens are stored hashed, a year each.
 
 ## CI/CD
 
