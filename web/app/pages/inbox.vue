@@ -124,6 +124,8 @@ const unread = computed(() => items.value.filter((n) => !n.read).length)
 button.tick:hover { background: var(--chip); color: var(--text); }
 @media (max-width: 767px) {
   .nrow { flex-wrap: wrap; padding: 14px; }
-  .open { margin-left: 32px; }
+  .nrow > .grow { flex: 1 1 calc(100% - 64px); min-width: 0; }
+  .open { margin: 0 auto 0 60px; }
+  .tick { margin-top: 0; }
 }
 </style>

@@ -3,8 +3,9 @@ import type { FileDoc, ID, Member, Note, Status, Task } from '~/utils/types'
 
 // New task (pass projectId, optionally statusId) or edit (pass task). Only the title is required.
 // The sub-project list is the top-level project and its sub-projects; the assigner is set by the server.
-// Blocked by and files pick from the whole top-level project, as the server allows.
-const props = defineProps<{ task?: Task; projectId?: ID; statusId?: ID }>()
+// Order and files pick from the whole top-level project, as the server allows.
+// after: start a new task as the next step of that one (it waits on it and starts the day after).
+const props = defineProps<{ task?: Task; projectId?: ID; statusId?: ID; after?: Task }>()
 const emit = defineEmits<{ close: []; saved: [Task] }>()
 const { byId, childrenOf, rootOf, refresh } = useWorkspace()
 const { get: getMembers } = useMembers()
@@ -14,9 +15,10 @@ const { me } = useSession()
 const editing = !!props.task
 const title = ref(props.task?.title ?? '')
 const description = ref(props.task?.description ?? '')
-const start = ref(props.task?.start_date ?? '')
+const afterEnd = props.after && endOf(props.after)
+const start = ref(props.task?.start_date ?? (afterEnd ? addDays(afterEnd, 1) : ''))
 const due = ref(props.task?.due_date ?? '')
-const blockedBy = ref<ID[]>([...(props.task?.blocked_by ?? [])])
+const blockedBy = ref<ID[]>([...(props.task?.blocked_by ?? (props.after ? [props.after.id] : []))])
 const noteIds = ref<ID[]>([...(props.task?.note_ids ?? [])])
 const fileIds = ref<ID[]>([...(props.task?.file_ids ?? [])])
 const rootTasks = ref<Task[]>([])
@@ -25,8 +27,8 @@ const rootFiles = ref<FileDoc[]>([])
 const uploading = ref(false)
 const picker = ref<HTMLInputElement>()
 const statusId = ref(props.task?.status_id ?? props.statusId ?? '')
-const projectId = ref<ID>(props.task?.project_id ?? props.projectId ?? '')
-const assigneeId = ref(props.task?.assignee_id ?? '')
+const projectId = ref<ID>(props.task?.project_id ?? props.after?.project_id ?? props.projectId ?? '')
+const assigneeId = ref(props.task?.assignee_id ?? props.after?.assignee_id ?? '')
 const isToday = ref(props.task?.is_today ?? false)
 const members = ref<Member[]>([])
 const statuses = ref<Status[]>([])
@@ -49,7 +51,13 @@ watch(root, async (r) => {
 
 // Tasks this one may wait for: others in the project that don't already wait on it (directly).
 const blockerOptions = computed(() => rootTasks.value.filter((t) => t.id !== props.task?.id && !blockedBy.value.includes(t.id) && !t.blocked_by.includes(props.task?.id ?? '')))
-const titleOf = (id: ID) => rootTasks.value.find((t) => t.id === id)?.title ?? 'A task'
+const taskOf = (id: ID) => rootTasks.value.find((t) => t.id === id)
+const titleOf = (id: ID) => taskOf(id)?.title ?? 'A task'
+// Tasks that wait on this one.
+const nextTasks = computed(() => (props.task ? rootTasks.value.filter((t) => t.blocked_by.includes(props.task!.id)) : []))
+const picking = ref(false)
+const moved = ref('')
+const changedOthers = ref(false)
 const docs = computed(() => [
   ...rootNotes.value.map((n) => ({ key: `n:${n.id}`, id: n.id, name: n.title, kind: 'MD' as const })),
   ...rootFiles.value.map((f) => ({ key: `f:${f.id}`, id: f.id, name: f.name, kind: docKind(f.mime) })),
@@ -58,8 +66,53 @@ const linked = computed(() => docs.value.filter((d) => (d.kind === 'MD' ? noteId
 const docOptions = computed(() => docs.value.filter((d) => !linked.value.includes(d)))
 function addBlocker(e: Event) {
   const el = e.target as HTMLSelectElement
-  if (el.value) blockedBy.value.push(el.value)
+  if (el.value) { blockedBy.value.push(el.value); fitDates() }
   el.value = ''
+  picking.value = false
+}
+// Like the server: start after the open tasks it waits on, keeping the task's length.
+function fitDates() {
+  const first = start.value || due.value
+  if (!first) return
+  const ends = blockedBy.value.map(taskOf).filter((b): b is Task => !!b && !b.done).map(endOf).filter((d): d is string => !!d)
+  const latest = ends.sort().at(-1)
+  if (!latest || first > latest) return
+  const n = daysBetween(first, latest) + 1
+  if (start.value) start.value = addDays(start.value, n)
+  if (due.value) due.value = addDays(due.value, n)
+  const by = blockedBy.value.map(taskOf).find((b) => b && endOf(b) === latest)
+  moved.value = `Dates moved to start after "${by?.title ?? 'that task'}".`
+}
+// Quick chain: each step waits on the one before and starts the day after it.
+const nextTitle = ref('')
+const chainFrom = ref<Task | undefined>(props.task)
+const chainAdded = ref<string[]>([])
+async function addNext() {
+  const t = nextTitle.value.trim()
+  const prev = chainFrom.value
+  if (!t || !prev) return
+  error.value = ''
+  const end = endOf(prev)
+  try {
+    const n = await api<Task>('/api/tasks', { method: 'POST', body: {
+      title: t, project_id: prev.project_id, assignee_id: prev.assignee_id, blocked_by: [prev.id], start_date: end ? addDays(end, 1) : null,
+    } })
+    rootTasks.value.push(n)
+    chainAdded.value.push(n.title)
+    chainFrom.value = n
+    nextTitle.value = ''
+    changedOthers.value = true
+  } catch (err) { error.value = (err as Error).message }
+}
+async function unlinkNext(n: Task) {
+  const blocked_by = n.blocked_by.filter((x) => x !== props.task!.id)
+  await api(`/api/tasks/${n.id}`, { method: 'PATCH', body: { blocked_by } })
+  n.blocked_by = blocked_by
+  changedOthers.value = true
+}
+function close() {
+  if (changedOthers.value && props.task) emit('saved', props.task)
+  emit('close')
 }
 function linkDoc(e: Event) {
   const el = e.target as HTMLSelectElement
@@ -120,11 +173,11 @@ async function remove() {
 </script>
 
 <template>
-  <Modal :title="editing ? 'Edit task' : 'New task'" :width="586" @close="emit('close')">
+  <Modal :title="editing ? 'Edit task' : 'New task'" :width="586" @close="close">
     <form class="tm" @submit.prevent="save">
       <div class="row head">
         <h2 class="mtitle">{{ editing ? 'Edit task' : 'New task' }}</h2>
-        <button class="x" type="button" aria-label="Close" @click="emit('close')"><Icon name="x" :size="20" /></button>
+        <button class="x" type="button" aria-label="Close" @click="close"><Icon name="x" :size="20" /></button>
       </div>
       <div class="fields">
         <label class="f">Title <input v-model="title" class="input" autofocus></label>
@@ -151,18 +204,38 @@ async function remove() {
               <option v-for="p in places" :key="p.id" :value="p.id">{{ p.label }}</option>
             </select>
           </label>
-          <label class="f">Blocked by
-            <select class="select" :disabled="!blockerOptions.length" @change="addBlocker">
-              <option value="">{{ blockerOptions.length ? 'Add a task it waits for' : 'No other tasks yet' }}</option>
-              <option v-for="t in blockerOptions" :key="t.id" :value="t.id">{{ t.title }}</option>
-            </select>
-          </label>
         </div>
-        <div v-if="blockedBy.length" class="links">
-          <span class="lhint">Can start once these are done:</span>
-          <span v-for="b in blockedBy" :key="b" class="lchip">{{ titleOf(b) }}
-            <button type="button" :aria-label="`Remove ${titleOf(b)}`" @click="blockedBy = blockedBy.filter((x) => x !== b)"><Icon name="x" :size="14" /></button>
-          </span>
+        <div class="f order">Order
+          <p class="ohint">{{ blockedBy.length ? 'Starts once these are done. If they run late, its dates move along.' : 'Can start any time.' }}</p>
+          <div v-if="blockedBy.length" class="orow">
+            <span class="okey">After</span>
+            <div class="links">
+              <span v-for="b in blockedBy" :key="b" class="lchip" :class="{ isdone: taskOf(b)?.done }">
+                <Icon v-if="taskOf(b)?.done" name="check" :size="14" />
+                <span class="truncate">{{ titleOf(b) }}</span>
+                <span v-if="!taskOf(b)?.done && taskOf(b) && endOf(taskOf(b)!)" class="when">ends {{ shortDate(endOf(taskOf(b)!)!) }}</span>
+                <button type="button" :aria-label="`Stop waiting for ${titleOf(b)}`" @click="blockedBy = blockedBy.filter((x) => x !== b); moved = ''"><Icon name="x" :size="14" /></button>
+              </span>
+            </div>
+          </div>
+          <div v-if="nextTasks.length" class="orow">
+            <span class="okey">Then</span>
+            <div class="links">
+              <span v-for="n in nextTasks" :key="n.id" class="lchip"><span class="truncate">{{ n.title }}</span>
+                <button type="button" :aria-label="`${n.title} no longer waits for this`" @click="unlinkNext(n)"><Icon name="x" :size="14" /></button>
+              </span>
+            </div>
+          </div>
+          <p v-if="moved" class="moved">{{ moved }}</p>
+          <p v-if="chainAdded.length" class="moved">Added: {{ chainAdded.join(' → ') }}</p>
+          <input v-if="editing" v-model="nextTitle" class="input nextin" :aria-label="'Add the next step'"
+            :placeholder="chainFrom?.id === task?.id ? 'Add the next step, then press Enter' : `Add a step after &quot;${chainFrom?.title}&quot;`"
+            @keydown.enter.prevent="addNext">
+          <button v-if="!picking" type="button" class="olink" :disabled="!blockerOptions.length" @click="picking = true">Wait for another task…</button>
+          <select v-else class="select" autofocus @change="addBlocker" @blur="picking = false">
+            <option value="">Pick the task it waits for</option>
+            <option v-for="t in blockerOptions" :key="t.id" :value="t.id">{{ t.title }}</option>
+          </select>
         </div>
         <div class="f">Files
           <div class="row filerow">
@@ -174,7 +247,7 @@ async function remove() {
             <input ref="picker" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" hidden @change="upload">
           </div>
           <div v-if="linked.length" class="links">
-            <span v-for="d in linked" :key="d.key" class="lchip doc"><span class="kind" :class="d.kind">{{ d.kind }}</span>{{ d.name }}
+            <span v-for="d in linked" :key="d.key" class="lchip doc"><span class="kind" :class="d.kind">{{ d.kind }}</span><span class="truncate">{{ d.name }}</span>
               <button type="button" :aria-label="`Unlink ${d.name}`" @click="unlink(d)"><Icon name="x" :size="14" /></button>
             </span>
           </div>
@@ -186,7 +259,7 @@ async function remove() {
       <div class="row foot">
         <button v-if="editing" class="btn-text" type="button" @click="remove">Delete task</button>
         <span class="grow" />
-        <button class="btn btn-lg" type="button" @click="emit('close')">Cancel</button>
+        <button class="btn btn-lg" type="button" @click="close">Cancel</button>
         <button class="btn btn-primary btn-lg" type="submit" :disabled="saving">{{ editing ? 'Save' : 'Add task' }}</button>
       </div>
     </form>
@@ -207,17 +280,32 @@ async function remove() {
 .today { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-2); }
 .links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: -4px; }
 .lhint { width: 100%; font-size: 14px; color: var(--muted); }
-.lchip { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 11px; border-radius: 999px; background: var(--chip); font-size: 14px; color: var(--text); font-weight: 400; }
+.lchip > :not(button) { min-width: 0; }
+.lchip { max-width: 100%; overflow: hidden; white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 11px; border-radius: 999px; background: var(--chip); font-size: 14px; color: var(--text); font-weight: 400; }
 .lchip.doc { border-radius: 8px; background: var(--surface); border: 1px solid var(--border); padding-left: 6px; }
 .lchip button { color: var(--muted); display: grid; place-items: center; padding: 3px; border-radius: 4px; }
 .lchip button:hover { color: var(--text); background: var(--chip); }
+.order { gap: 9px; }
+.ohint { margin-top: -4px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.orow { display: flex; align-items: flex-start; gap: 10px; }
+.okey { flex: none; width: 42px; padding-top: 8px; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.orow .links { margin-top: 0; flex: 1; min-width: 0; }
+.lchip.isdone { color: var(--muted); }
+.when { flex: none; font-size: 12px; color: var(--muted); }
+.moved { font-size: 13px; font-weight: 400; color: var(--accent-text); }
+.nextin { height: 42px; border-style: dashed; font-weight: 400; }
+.olink { align-self: flex-start; font-size: 13px; font-weight: 400; color: var(--link); }
+.olink:disabled { color: var(--faint); cursor: default; }
+.order .select { height: 42px; border-radius: 10px; font-weight: 400; }
 .filerow { gap: 10px; }
 .filerow .select { height: 46px; border-radius: 10px; min-width: 0; }
-.fields { max-height: calc(100vh - 220px); overflow-y: auto; }
+.fields { max-height: calc(100dvh - 220px); overflow-y: auto; }
 .assigner { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
 .error { color: var(--warn-text); font-size: 13px; }
 .foot { gap: 10px; padding: 14px 22px; border-top: 1px solid var(--divider); }
 @media (max-width: 767px) {
-  .grid { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .fields { max-height: calc(100dvh - 180px); padding: 16px 18px; }
+  .head, .foot { padding-left: 18px; padding-right: 18px; }
 }
 </style>

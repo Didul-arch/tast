@@ -80,6 +80,9 @@ func (u *TaskUcase) Create(ctx context.Context, userID string, in domain.NewTask
 		if t, err = u.tasks.Get(ctx, t.ID); err != nil {
 			return err
 		}
+		if t, _, err = u.fit(ctx, t, userID, false); err != nil { // starts after what it waits on
+			return err
+		}
 		if err := record(ctx, u.activity, t.ProjectID, userID, consts.ActivityTaskCreated, taskDetail(t, status.Name, nil)); err != nil {
 			return err
 		}
@@ -228,6 +231,21 @@ func (u *TaskUcase) Update(ctx context.Context, userID, id string, patch domain.
 		if t, err = u.tasks.Get(ctx, t.ID); err != nil {
 			return err
 		}
+		// A new blocker that ends later moves this task; moved dates push what waits on it.
+		movedSelf, shifted := false, map[string]bool{}
+		if contains(changes, consts.FieldBlocked) {
+			if t, movedSelf, err = u.fit(ctx, t, userID, false); err != nil {
+				return err
+			}
+			if movedSelf && !contains(changes, consts.FieldDueDate) {
+				changes = append(changes, consts.FieldStart, consts.FieldDueDate)
+			}
+		}
+		if movedSelf || !eqPtr(old.StartDate, t.StartDate) || !eqPtr(old.DueDate, t.DueDate) {
+			if err := u.pushWaiting(ctx, t, userID, shifted); err != nil {
+				return err
+			}
+		}
 		detail := taskDetail(t, status.Name, changes)
 		if err := record(ctx, u.activity, t.ProjectID, userID, action, detail); err != nil {
 			return err
@@ -237,14 +255,15 @@ func (u *TaskUcase) Update(ctx context.Context, userID, id string, patch domain.
 				return err
 			}
 		}
-		return u.notifyChanges(ctx, old, t, userID, finished, newDocs)
+		return u.notifyChanges(ctx, old, t, userID, finished, newDocs, shifted)
 	})
 	return t, err
 }
 
 // notifyChanges tells people what an update means for them: a new assignee, a moved deadline
 // (to the assignee, and to whoever waits on this task), the last blocker done, documents linked.
-func (u *TaskUcase) notifyChanges(ctx context.Context, old, t domain.Task, actorID string, finished bool, newDocs int) error {
+// shifted: waiting tasks that moved; their assignees already heard their own new deadline.
+func (u *TaskUcase) notifyChanges(ctx context.Context, old, t domain.Task, actorID string, finished bool, newDocs int, shifted map[string]bool) error {
 	if !eqPtr(old.AssigneeID, t.AssigneeID) {
 		if err := u.notifyAssigned(ctx, t, actorID); err != nil {
 			return err
@@ -279,7 +298,7 @@ func (u *TaskUcase) notifyChanges(ctx context.Context, old, t domain.Task, actor
 		if w.AssigneeID == nil || w.Done {
 			continue
 		}
-		if deadlineMoved && !eqPtr(w.AssigneeID, t.AssigneeID) { // the assignee already heard above
+		if deadlineMoved && !shifted[w.ID] && !eqPtr(w.AssigneeID, t.AssigneeID) { // the assignee already heard above
 			if err := notify(ctx, u.notes, domain.NewNotification{
 				UserID: *w.AssigneeID, Kind: consts.NotifyDeadlineChanged, ActorID: actorID, ProjectID: *t.ProjectID,
 				TaskID: &t.ID, Detail: map[string]any{consts.DetailTitle: t.Title, consts.DetailDueDate: t.DueDate, consts.DetailWaiting: w.Title},
@@ -289,6 +308,98 @@ func (u *TaskUcase) notifyChanges(ctx context.Context, old, t domain.Task, actor
 		}
 		if finished {
 			if err := u.notifyIfReady(ctx, w, actorID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Scheduling: a task starts after the open tasks it waits on end. When it doesn't (a blocker's
+// dates moved later, or a new blocker ends later), it moves later by the days needed, keeping its
+// length, and so do the tasks waiting on it. Nothing moves earlier on its own; undated tasks stay.
+
+// span gives a task's first and last day; a task with one date lasts that one day.
+func span(t domain.Task) (start, end *domain.Date) {
+	start, end = t.StartDate, t.DueDate
+	if start == nil {
+		start = end
+	}
+	if end == nil {
+		end = start
+	}
+	return start, end
+}
+
+// daysToFit is how many days a task starting on start must move to begin after latest ends.
+func daysToFit(start, latest domain.Date) int {
+	if start.After(latest.Time) {
+		return 0
+	}
+	return int(latest.Sub(start.Time).Hours()/24) + 1
+}
+
+// fit moves w after its open blockers if needed and saves it. tell: notify w's assignee.
+func (u *TaskUcase) fit(ctx context.Context, w domain.Task, actorID string, tell bool) (domain.Task, bool, error) {
+	start, _ := span(w)
+	if w.Done || start == nil {
+		return w, false, nil
+	}
+	days := 0
+	for _, id := range w.BlockedBy {
+		b, err := u.tasks.Get(ctx, id)
+		if err != nil {
+			return w, false, err
+		}
+		if _, end := span(b); !b.Done && end != nil {
+			days = max(days, daysToFit(*start, *end))
+		}
+	}
+	if days == 0 {
+		return w, false, nil
+	}
+	shift := func(d *domain.Date) *domain.Date {
+		if d == nil {
+			return nil
+		}
+		return &domain.Date{Time: d.AddDate(0, 0, days)}
+	}
+	w.StartDate, w.DueDate = shift(w.StartDate), shift(w.DueDate)
+	w, err := u.tasks.Update(ctx, w)
+	if err != nil {
+		return w, false, err
+	}
+	if !tell {
+		return w, true, nil
+	}
+	if err := record(ctx, u.activity, w.ProjectID, actorID, consts.ActivityTaskUpdated,
+		taskDetail(w, "", []string{consts.FieldStart, consts.FieldDueDate})); err != nil {
+		return w, true, err
+	}
+	if w.AssigneeID != nil && w.DueDate != nil {
+		err = notify(ctx, u.notes, domain.NewNotification{
+			UserID: *w.AssigneeID, Kind: consts.NotifyDeadlineChanged, ActorID: actorID, ProjectID: *w.ProjectID,
+			TaskID: &w.ID, Detail: map[string]any{consts.DetailTitle: w.Title, consts.DetailDueDate: w.DueDate},
+		})
+	}
+	return w, true, err
+}
+
+// pushWaiting fits every task waiting on t, and what waits on those in turn, adding the ones
+// that moved to shifted. Links never loop.
+func (u *TaskUcase) pushWaiting(ctx context.Context, t domain.Task, actorID string, shifted map[string]bool) error {
+	waiting, err := u.tasks.Waiting(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	for _, w := range waiting {
+		w, moved, err := u.fit(ctx, w, actorID, true)
+		if err != nil {
+			return err
+		}
+		if moved {
+			shifted[w.ID] = true
+			if err := u.pushWaiting(ctx, w, actorID, shifted); err != nil {
 				return err
 			}
 		}

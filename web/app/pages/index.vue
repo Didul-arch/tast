@@ -69,13 +69,13 @@ const membersOf = (projectId: string) => cards.value.find((c) => c.id === projec
 .side .card { margin-top: 12px; }
 .side { display: block; }
 @media (max-width: 1100px) {
-  .cols { grid-template-columns: 1fr; }
+  .cols { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 767px) {
   .page-head { align-items: center; }
   .h1 { font-size: 32px; line-height: 40px; }
   .today-pill.wide { display: flex; margin-top: 16px; height: 50px; padding: 0 16px; border-radius: 12px; font-size: 16px; }
   .cols { margin-top: 17px; }
-  .cards { margin-top: 0; grid-template-columns: 1fr; }
+  .cards { margin-top: 0; grid-template-columns: minmax(0, 1fr); }
 }
 </style>

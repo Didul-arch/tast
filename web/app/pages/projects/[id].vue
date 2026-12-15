@@ -84,7 +84,7 @@ const groupedBySub = computed(() => children.value.length > 0)
 // ---------- Actions ----------
 const share = ref(false)
 const editStatuses = ref(false)
-const taskModal = ref<{ task?: Task; statusId?: ID } | null>(null)
+const taskModal = ref<{ task?: Task; statusId?: ID; after?: Task } | null>(null)
 const tab = ref<'tasks' | 'notes' | 'activity'>('tasks')
 
 async function after() { await Promise.all([refreshTasks(), refreshActivity(), refreshShell()]) }
@@ -226,7 +226,7 @@ const subSummary = (all: Task[]) => {
           </div>
           <div v-if="g.items.length" class="list">
             <TaskRow v-for="t in g.items" :key="t.id" :task="t" variant="project" :members="members" :status="statusOf(t)" :hide-status="!groupedBySub" :waiting-on="waitingOn(t)"
-              @toggle="toggle" @open="taskModal = { task: t }" />
+              @toggle="toggle" @open="taskModal = { task: t }" @next="taskModal = { after: t }" />
           </div>
           <button v-else-if="!groupedBySub && g.hidden" type="button" class="btn hiddenbtn" @click="showDone[g.key] = true">Show {{ plural(g.hidden, 'hidden task') }}</button>
           <p v-else-if="!g.hidden" class="nofilter">{{ g.all.length ? 'No tasks here for this filter.' : 'No tasks yet.' }}</p>
@@ -258,7 +258,7 @@ const subSummary = (all: Task[]) => {
 
     <ShareModal v-if="share" :project="{ ...project, id: rootId, name: parent?.name ?? project.name }" :members="members" @close="share = false" @changed="refreshAll(); refreshShell()" />
     <StatusesModal v-if="editStatuses" :root-id="rootId" @close="editStatuses = false" @saved="refreshAll()" />
-    <TaskModal v-if="taskModal" :task="taskModal.task" :project-id="id" :status-id="taskModal.statusId" @close="taskModal = null" @saved="after(); refreshFiles()" />
+    <TaskModal v-if="taskModal" :task="taskModal.task" :project-id="id" :status-id="taskModal.statusId" :after="taskModal.after" @close="taskModal = null" @saved="after(); refreshFiles()" />
   </div>
 </template>
 
@@ -291,12 +291,12 @@ const subSummary = (all: Task[]) => {
 .d-hidden { display: none; }
 .ghead { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; min-height: 26px; }
 .left > .ghead ~ .ghead, .list + .ghead, .nofilter + .ghead, .hiddenbtn + .ghead { margin-top: 22px; }
-.gtitle { font-size: 16px; font-weight: 600; color: var(--text); }
+.gtitle { font-size: 16px; font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gtitle.small { font-size: 14px; font-weight: 500; }
 .gbar { width: 76px; flex: none; }
 .gbar :deep(.pct) { display: none; }
-.gcount { font-size: 13px; color: var(--muted); }
-.gbtn { font-size: 14px; color: var(--text-2); }
+.gcount { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.gbtn { font-size: 14px; color: var(--text-2); white-space: nowrap; }
 .gbtn:hover { color: var(--text); text-decoration: underline; }
 .gopen { display: inline-flex; align-items: center; gap: 2px; font-size: 14px; }
 .nofilter { padding: 12px 15px; border: 1px dashed var(--border); border-radius: var(--r-card); font-size: 14px; color: var(--muted); }
@@ -314,7 +314,7 @@ const subSummary = (all: Task[]) => {
 .right :deep(.alist) { padding: 6px 16px; }
 .fab { position: fixed; right: 20px; bottom: calc(84px + env(safe-area-inset-bottom)); width: 56px; height: 56px; border-radius: 18px; background: var(--accent); color: #fff; display: grid; place-items: center; box-shadow: var(--shadow-fab); }
 @media (max-width: 1100px) {
-  .cols { grid-template-columns: 1fr; }
+  .cols { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 767px) {
   .mtop { display: flex !important; justify-content: space-between; align-items: center; margin: -2px 0 16px; }
@@ -331,7 +331,8 @@ const subSummary = (all: Task[]) => {
   .mtabs { display: flex !important; width: 100%; margin-top: 16px; }
   .mtabs button { flex: 1; }
   .toolbar { margin-top: 14px; }
-  .chips-row { flex-wrap: nowrap; overflow-x: auto; width: 100%; padding-bottom: 4px; }
+  .chips-row { flex-wrap: nowrap; overflow-x: auto; width: 100%; padding-bottom: 4px; scrollbar-width: none; }
+  .gbar { display: none; }
   .fchip { height: 34px; font-size: 13px; }
   .tools { margin-left: 0; width: 100%; }
   .person { flex: 1; height: 40px; }

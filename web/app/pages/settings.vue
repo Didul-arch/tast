@@ -130,6 +130,7 @@ function onPick(e: Event) {
 .eb { height: 44px; padding: 0 16px; font-size: 14px; }
 @media (max-width: 767px) {
   .appear { flex-wrap: wrap; }
+  .appear > .grow { flex-basis: 100%; }
   .put { flex-wrap: wrap; }
   .tsel { min-width: 0; width: 100%; }
   .ex { flex-wrap: wrap; }
