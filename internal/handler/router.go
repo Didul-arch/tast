@@ -87,6 +87,7 @@ func NewRouter(d Deps) http.Handler {
 	mux.Handle("GET /api/notes/{id}", auth(d.Notes.Get))
 	mux.Handle("PATCH /api/notes/{id}", auth(d.Notes.Update))
 	mux.Handle("DELETE /api/notes/{id}", auth(d.Notes.Delete))
+	mux.Handle("POST /api/markdown", auth(d.Notes.Preview))
 
 	// Files: uploaded PDFs and images, served to members only
 	mux.Handle("GET /api/files/{id}", auth(d.Files.Download))

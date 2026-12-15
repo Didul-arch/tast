@@ -5,7 +5,8 @@ import type { FileDoc, ID, Member, Note, Status, Task } from '~/utils/types'
 // The sub-project list is the top-level project and its sub-projects; the assigner is set by the server.
 // Order and files pick from the whole top-level project, as the server allows.
 // after: start a new task as the next step of that one (it waits on it and starts the day after).
-const props = defineProps<{ task?: Task; projectId?: ID; statusId?: ID; after?: Task }>()
+// page: the task's own page (/tasks/:id) instead of a modal; saving stays on the page.
+const props = defineProps<{ task?: Task; projectId?: ID; statusId?: ID; after?: Task; page?: boolean }>()
 const emit = defineEmits<{ close: []; saved: [Task] }>()
 const { byId, childrenOf, rootOf, refresh } = useWorkspace()
 const { get: getMembers } = useMembers()
@@ -34,6 +35,9 @@ const members = ref<Member[]>([])
 const statuses = ref<Status[]>([])
 const error = ref('')
 const saving = ref(false)
+const saved = ref(false)
+const Shell = resolveComponent('Modal')
+const projectLink = computed(() => `/projects/${projectId.value}`)
 
 const root = computed(() => rootOf(projectId.value) ?? projectId.value)
 const places = computed(() => {
@@ -124,6 +128,7 @@ function unlink(d: { id: ID; kind: string }) {
   const list = d.kind === 'MD' ? noteIds : fileIds
   list.value = list.value.filter((x) => x !== d.id)
 }
+function onUploaded(f: FileDoc) { rootFiles.value.unshift(f); fileIds.value.push(f.id) }
 async function upload(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
@@ -161,7 +166,9 @@ async function save() {
       ? await api<Task>(`/api/tasks/${props.task!.id}`, { method: 'PATCH', body })
       : await api<Task>('/api/tasks', { method: 'POST', body })
     await refresh()
-    emit('saved', t); emit('close')
+    emit('saved', t)
+    if (props.page) saved.value = true
+    else emit('close')
   } catch (e) { error.value = (e as Error).message } finally { saving.value = false }
 }
 async function remove() {
@@ -173,18 +180,26 @@ async function remove() {
 </script>
 
 <template>
-  <Modal :title="editing ? 'Edit task' : 'New task'" :width="586" @close="close">
-    <form class="tm" @submit.prevent="save">
-      <div class="row head">
+  <component :is="page ? 'div' : Shell" v-bind="page ? {} : { title: editing ? 'Edit task' : 'New task', width: 586 }" @close="close">
+    <form class="tm" :class="{ page }" @input="saved = false" @change="saved = false" @submit.prevent="save">
+      <div v-if="page" class="row head">
+        <NuxtLink :to="projectLink" class="back"><Icon name="chevronLeft" :size="18" />{{ byId(projectId)?.name ?? 'Project' }}</NuxtLink>
+      </div>
+      <div v-else class="row head">
         <h2 class="mtitle">{{ editing ? 'Edit task' : 'New task' }}</h2>
+        <NuxtLink v-if="editing" :to="`/tasks/${task!.id}`" class="olink full">Open as page</NuxtLink>
         <button class="x" type="button" aria-label="Close" @click="close"><Icon name="x" :size="20" /></button>
       </div>
       <div class="fields">
-        <label class="f">Title <input v-model="title" class="input" autofocus></label>
-        <label class="f">
-          <span>Description <span class="opt">(optional)</span></span>
-          <textarea v-model="description" class="input desc" rows="3" />
-        </label>
+        <div class="tmain">
+        <label v-if="page" class="ptitle-wrap"><span class="sr-only">Title</span><textarea v-model="title" class="ptitle" rows="1" @keydown.enter.prevent /></label>
+        <label v-else class="f">Title <input v-model="title" class="input" autofocus></label>
+        <div class="f">
+          <span>Description <span v-if="!page" class="opt">(optional)</span></span>
+          <MarkdownEditor v-model="description" :project-id="projectId" :notes="rootNotes" placeholder="What needs doing, links, screenshots…" @uploaded="onUploaded" />
+        </div>
+        </div>
+        <div class="tside">
         <div class="grid">
           <label class="f">Start date <input v-model="start" class="input" type="date" :max="due || undefined"></label>
           <label class="f">Deadline <input v-model="due" class="input" type="date" :min="start || undefined"></label>
@@ -255,15 +270,17 @@ async function remove() {
         <label class="today"><input v-model="isToday" class="check" type="checkbox"> Picked for today</label>
         <p v-if="assignerNote" class="assigner"><Avatar :name="me?.name" :color="PALETTE[0]" size="sm" />{{ assignerNote }}</p>
         <p v-if="error" class="error">{{ error }}</p>
+        </div>
       </div>
       <div class="row foot">
         <button v-if="editing" class="btn-text" type="button" @click="remove">Delete task</button>
         <span class="grow" />
-        <button class="btn btn-lg" type="button" @click="close">Cancel</button>
+        <span v-if="saved" class="savedmsg">Saved</span>
+        <button v-if="!page" class="btn btn-lg" type="button" @click="close">Cancel</button>
         <button class="btn btn-primary btn-lg" type="submit" :disabled="saving">{{ editing ? 'Save' : 'Add task' }}</button>
       </div>
     </form>
-  </Modal>
+  </component>
 </template>
 
 <style scoped>
@@ -274,7 +291,21 @@ async function remove() {
 .fields { padding: 18px 22px 20px; display: flex; flex-direction: column; gap: 16px; }
 .f { display: flex; flex-direction: column; gap: 7px; font-size: 14px; font-weight: 500; color: var(--text); }
 .opt { font-weight: 400; color: var(--muted); }
-.desc { height: auto; min-height: 88px; padding: 11px 13px; resize: vertical; line-height: 21px; }
+.tmain, .tside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.full { margin-left: auto; margin-right: 14px; }
+.savedmsg { font-size: 13px; color: var(--accent-text); }
+/* The task's own page: title and description on the left, the details beside them. */
+.tm.page { margin: 0; max-width: 1080px; }
+.page .head { padding: 0 0 14px; border: 0; }
+.back { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: var(--text-2); }
+.page .fields { max-height: none; overflow: visible; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; align-items: start; }
+.page .tside { padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.page .grid { grid-template-columns: minmax(0, 1fr); }
+.ptitle-wrap { display: block; }
+.ptitle { width: 100%; border: 0; background: none; resize: none; field-sizing: content; font: inherit; font-size: 26px; line-height: 33px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); padding: 2px 0; }
+.ptitle:focus { outline: none; box-shadow: inset 0 -2px 0 var(--accent-soft-border); }
+.page .tmain :deep(.mdcode) { min-height: 380px; }
+.page .foot { position: sticky; bottom: 0; margin-top: 20px; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--divider); }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 18px; }
 .grid .select { width: 100%; height: 46px; border-radius: 10px; }
 .today { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-2); }
@@ -305,6 +336,12 @@ async function remove() {
 .foot { gap: 10px; padding: 14px 22px; border-top: 1px solid var(--divider); }
 @media (max-width: 767px) {
   .grid { grid-template-columns: minmax(0, 1fr); }
+  .page .fields { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .page .tside { padding: 16px; }
+  .page .fields { padding: 0; }
+  .page .foot { padding-left: 0; padding-right: 0; bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .ptitle { font-size: 22px; line-height: 28px; }
+  .full { display: none; }
   .fields { max-height: calc(100dvh - 180px); padding: 16px 18px; }
   .head, .foot { padding-left: 18px; padding-right: 18px; }
 }

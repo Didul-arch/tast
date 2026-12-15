@@ -37,7 +37,7 @@ const when = (iso: string) => {
   if (hours < 24) return `${plural(hours, 'hour')} ago`
   return ago(iso)
 }
-const link = (n: Notification) => (n.note_id ? `/notes/${n.note_id}` : n.project_id ? `/projects/${n.project_id}` : '/')
+const link = (n: Notification) => (n.note_id ? `/notes/${n.note_id}` : n.task_id && n.kind !== 'removed' ? `/tasks/${n.task_id}` : n.project_id ? `/projects/${n.project_id}` : '/')
 const linkLabel = (n: Notification) => (n.note_id ? 'Open note' : n.task_id ? 'Open task' : n.kind === 'removed' ? '' : 'Open project')
 
 async function markRead(ids: number[] = []) {

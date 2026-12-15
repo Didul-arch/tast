@@ -112,6 +112,7 @@ const (
 const (
 	ProjectNameMaxLen = 200
 	DescMaxLen        = 2000
+	TaskDescMaxLen    = 20000 // Markdown, images included as links
 	StatusNameMaxLen  = 40
 	MaxStatuses       = 12
 	NotificationsMax  = 100

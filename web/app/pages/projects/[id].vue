@@ -202,9 +202,9 @@ const subSummary = (all: Task[]) => {
     </div>
 
     <BoardView v-if="view === 'board'" class="desktop-only boardwrap" :tasks="visible" :statuses="statuses.filter((s) => !statusFilter || s.id === statusFilter)"
-      :members="members" :show-project="children.length > 0" @open="(t) => (taskModal = { task: t })" @add="(s) => (taskModal = { statusId: s })" @move="moveTo" />
+      :members="members" :show-project="children.length > 0" @open="(t) => navigateTo(`/tasks/${t.id}`)" @add="(s) => (taskModal = { statusId: s })" @move="moveTo" />
     <GanttView v-if="view === 'gantt'" class="desktop-only boardwrap" :tasks="visible" :all-tasks="tasks" :statuses="statuses" :members="members"
-      :project="project" :children="children" @open="(t) => (taskModal = { task: t })" @dates="setDates" />
+      :project="project" :children="children" @open="(t) => navigateTo(`/tasks/${t.id}`)" @dates="setDates" />
 
     <div class="cols" :class="{ boardmode: view !== 'list' }">
       <section class="left" :class="{ 'm-hidden': tab !== 'tasks', 'd-hidden': view !== 'list' }">
@@ -226,7 +226,7 @@ const subSummary = (all: Task[]) => {
           </div>
           <div v-if="g.items.length" class="list">
             <TaskRow v-for="t in g.items" :key="t.id" :task="t" variant="project" :members="members" :status="statusOf(t)" :hide-status="!groupedBySub" :waiting-on="waitingOn(t)"
-              @toggle="toggle" @open="taskModal = { task: t }" @next="taskModal = { after: t }" />
+              @toggle="toggle" @open="navigateTo(`/tasks/${t.id}`)" @next="taskModal = { after: t }" />
           </div>
           <button v-else-if="!groupedBySub && g.hidden" type="button" class="btn hiddenbtn" @click="showDone[g.key] = true">Show {{ plural(g.hidden, 'hidden task') }}</button>
           <p v-else-if="!g.hidden" class="nofilter">{{ g.all.length ? 'No tasks here for this filter.' : 'No tasks yet.' }}</p>

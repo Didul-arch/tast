@@ -38,7 +38,7 @@ func (u *TaskUcase) Create(ctx context.Context, userID string, in domain.NewTask
 	if err != nil {
 		return domain.Task{}, err
 	}
-	desc, err := cleanOptional(in.Description, consts.FieldDesc, consts.DescMaxLen)
+	desc, err := cleanOptional(in.Description, consts.FieldDesc, consts.TaskDescMaxLen)
 	if err != nil {
 		return domain.Task{}, err
 	}
@@ -118,7 +118,7 @@ func (u *TaskUcase) Update(ctx context.Context, userID, id string, patch domain.
 		}
 	}
 	if patch.Description.Set {
-		desc, err := cleanOptional(patch.Description.Value, consts.FieldDesc, consts.DescMaxLen)
+		desc, err := cleanOptional(patch.Description.Value, consts.FieldDesc, consts.TaskDescMaxLen)
 		if err != nil {
 			return old, err
 		}
