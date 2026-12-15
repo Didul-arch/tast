@@ -37,6 +37,14 @@ class Bullet extends WidgetType {
 }
 const hide = Decoration.replace({})
 const quoteLine = Decoration.line({ class: 'cm-quote' })
+const headLine = Decoration.line({ class: 'cm-hl' })
+const listLine = Decoration.line({ class: 'cm-li' })
+const inlineCode = Decoration.mark({ class: 'cm-ic' })
+class Count extends WidgetType {
+  constructor(readonly text: string) { super() }
+  override eq(o: Count) { return o.text === this.text }
+  toDOM() { const s = document.createElement('span'); s.className = 'cm-count'; s.textContent = this.text; return s }
+}
 
 function decorate(v: EditorView): DecorationSet {
   const s = v.state
@@ -48,9 +56,25 @@ function decorate(v: EditorView): DecorationSet {
   const out: Range<Decoration>[] = []
   for (const { from, to } of v.visibleRanges) {
     syntaxTree(s).iterate({ from, to, enter: (n) => {
-      // Quotes and callouts get Obsidian's left bar on every line, edited or not.
-      if (n.name === 'Blockquote') {
-        for (let l = s.doc.lineAt(n.from).number; l <= s.doc.lineAt(n.to).number; l++) out.push(quoteLine.range(s.doc.line(l).from))
+      // Block looks hold on every line, edited or not: quote bars, heading space, code boxes, the
+      // checklist card (with its "n of m" on the heading just above).
+      const first = s.doc.lineAt(n.from).number, last = s.doc.lineAt(n.to).number
+      if (n.name === 'Blockquote') for (let l = first; l <= last; l++) out.push(quoteLine.range(s.doc.line(l).from))
+      if (/^ATXHeading[1-3]$/.test(n.name) && first > 1) out.push(headLine.range(s.doc.line(first).from))
+      if (n.name === 'FencedCode') {
+        for (let l = first; l <= last; l++) out.push(Decoration.line({ class: `cm-cb${l === first ? ' cm-cb-top' : ''}${l === last ? ' cm-cb-bot' : ''}` }).range(s.doc.line(l).from))
+      }
+      if (n.name === 'InlineCode') out.push(inlineCode.range(n.from, n.to))
+      if (n.name === 'ListItem' && !n.node.getChild('Task')) out.push(listLine.range(s.doc.line(first).from))
+      if (n.name === 'BulletList') {
+        const items = n.node.getChildren('ListItem')
+        if (items.length && items.every((i) => i.getChild('Task'))) {
+          for (let l = first; l <= last; l++) out.push(Decoration.line({ class: `cm-tk${l === first ? ' cm-tk-top' : ''}${l === last ? ' cm-tk-bot' : ''}` }).range(s.doc.line(l).from))
+          const done = items.filter((i) => /^\[[xX]\]/.test(s.sliceDoc(i.getChild('Task')!.from, i.getChild('Task')!.from + 3))).length
+          let h = first - 1
+          while (h > 0 && !s.doc.line(h).text.trim()) h--
+          if (h > 0 && /^#{1,6} /.test(s.doc.line(h).text)) out.push(Decoration.widget({ widget: new Count(`${done} of ${items.length}`), side: 1 }).range(s.doc.line(h).to))
+        }
       }
       if (active.has(s.doc.lineAt(n.from).number)) return
       switch (n.name) {
@@ -71,8 +95,9 @@ function decorate(v: EditorView): DecorationSet {
           out.push(hide.range(n.from, end))
           break
         }
-        case 'CodeMark':
-          if (n.node.parent?.name === 'InlineCode') out.push(hide.range(n.from, n.to))
+        case 'CodeMark': case 'CodeInfo':
+          // Inline `ticks` hide; a fenced block's ``` lines empty out and pad its box.
+          if (n.node.parent?.name === 'InlineCode' || n.node.parent?.name === 'FencedCode') out.push(hide.range(n.from, n.to))
           break
         case 'TaskMarker':
           out.push(Decoration.replace({ widget: new Box(s.sliceDoc(n.from + 1, n.from + 2).toLowerCase() === 'x', n.from) }).range(n.from, n.to))
@@ -102,16 +127,16 @@ const livePreview = ViewPlugin.fromClass(class {
 }, { decorations: (p) => p.decorations })
 
 const look = HighlightStyle.define([
-  { tag: t.heading1, fontSize: '1.6em', fontWeight: '700', lineHeight: '1.3' },
-  { tag: t.heading2, fontSize: '1.35em', fontWeight: '650' },
-  { tag: t.heading3, fontSize: '1.15em', fontWeight: '600' },
+  { tag: t.heading1, fontSize: '1.45em', fontWeight: '700', letterSpacing: '-0.01em' },
+  { tag: t.heading2, fontSize: '1.2em', fontWeight: '700', letterSpacing: '-0.005em' },
+  { tag: t.heading3, fontSize: '1.06em', fontWeight: '700' },
   { tag: [t.heading4, t.heading5, t.heading6], fontWeight: '600' },
   { tag: t.strong, fontWeight: '700' },
   { tag: t.emphasis, fontStyle: 'italic' },
   { tag: t.strikethrough, textDecoration: 'line-through', color: 'var(--muted)' },
   { tag: t.link, color: 'var(--link)' },
   { tag: t.url, color: 'var(--muted)' },
-  { tag: t.monospace, fontFamily: 'ui-monospace, Menlo, monospace', fontSize: '0.9em', backgroundColor: 'var(--chip)', borderRadius: '4px' },
+  { tag: t.monospace, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.88em' },
   { tag: t.quote, color: 'var(--text-2)', fontStyle: 'italic' },
   { tag: [t.processingInstruction, t.meta, t.contentSeparator], color: 'var(--faint)' },
 ])
@@ -183,7 +208,7 @@ defineExpose({ insert, focus: () => view?.focus() })
 .mdcode:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .mdcode :deep(.cm-editor) { flex: 1; min-width: 0; font-size: 15px; line-height: 1.65; color: var(--text); }
 .mdcode :deep(.cm-editor.cm-focused) { outline: none; }
-.mdcode :deep(.cm-scroller) { font-family: inherit; }
+.mdcode :deep(.cm-scroller) { font-family: inherit; line-height: inherit; }
 .mdcode :deep(.cm-content) { padding: 14px 16px; caret-color: var(--text); }
 .mdcode :deep(.cm-line) { padding: 0; }
 .mdcode :deep(.cm-placeholder) { color: var(--faint); }
@@ -191,5 +216,18 @@ defineExpose({ insert, focus: () => view?.focus() })
 .mdcode :deep(.cm-img) { display: block; max-width: 100%; max-height: 420px; margin: 6px 0; border-radius: 8px; border: 1px solid var(--border); }
 .mdcode :deep(.cm-box) { width: 15px; height: 15px; margin: 0 8px 0 0; vertical-align: -2px; accent-color: var(--accent); cursor: pointer; }
 .mdcode :deep(.cm-quote) { border-left: 3px solid var(--accent-soft-border); padding-left: 12px !important; background: var(--surface-sunk); }
-.mdcode :deep(.cm-bullet) { color: var(--muted); padding-right: 2px; }
+.mdcode :deep(.cm-li) { padding-left: 1.5em !important; text-indent: -1em; }
+.mdcode :deep(.cm-li) + :deep(.cm-li) { margin-top: 0.25em; }
+.mdcode :deep(.cm-hl) { padding-top: 0.55em !important; }
+.mdcode :deep(.cm-ic) { padding: 1px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-sunk); }
+.mdcode :deep(.cm-cb) { background: var(--surface-sunk); border-left: 1px solid var(--border); border-right: 1px solid var(--border); padding: 0 22px !important; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; }
+.mdcode :deep(.cm-cb-top) { border-top: 1px solid var(--border); border-radius: 10px 10px 0 0; margin-top: 8px; }
+.mdcode :deep(.cm-cb-bot) { border-bottom: 1px solid var(--border); border-radius: 0 0 10px 10px; margin-bottom: 8px; }
+.mdcode :deep(.cm-tk) { background: var(--surface); border: 1px solid var(--border); border-top: 0; padding: 11px 18px !important; }
+.mdcode :deep(.cm-tk-top) { border-top: 1px solid var(--border); border-radius: 10px 10px 0 0; margin-top: 6px; }
+.mdcode :deep(.cm-tk-bot) { border-radius: 0 0 10px 10px; }
+.mdcode :deep(.cm-tk-top.cm-tk-bot) { border-radius: 10px; }
+.mdcode :deep(.cm-tk .cm-box) { width: 18px; height: 18px; margin-right: 14px; vertical-align: -3px; }
+.mdcode :deep(.cm-count) { float: right; font-size: 14px; font-weight: 400; color: var(--muted); margin-top: 0.35em; }
+.mdcode :deep(.cm-bullet) { display: inline-block; width: 1em; text-indent: 0; color: var(--text); }
 </style>
