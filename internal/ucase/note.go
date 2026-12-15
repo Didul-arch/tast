@@ -53,9 +53,6 @@ func (u *NoteUcase) Create(ctx context.Context, userID string, in domain.NewNote
 	return n, err
 }
 
-// Preview renders Markdown the way a note is shown, for editors (task descriptions too).
-func (u *NoteUcase) Preview(src string) (string, error) { return u.md.Render(src) }
-
 // Get returns the note with its sanitized HTML render.
 func (u *NoteUcase) Get(ctx context.Context, userID, id string) (domain.Note, error) {
 	n, err := u.load(ctx, userID, id)
