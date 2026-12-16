@@ -30,6 +30,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <main class="main"><slot /></main>
     <MobileTabs class="mobile-only" />
     <QuickAdd v-if="open" />
+    <DocViewer />
   </div>
 </template>
 

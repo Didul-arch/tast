@@ -8,6 +8,8 @@ const props = defineProps<{ projectId: ID; notes: Note[]; files: FileDoc[]; task
 const emit = defineEmits<{ changed: [] }>()
 const { me } = useSession()
 const { show: showQuickAdd } = useQuickAdd()
+const { view } = useDocViewer()
+const NuxtLink = resolveComponent('NuxtLink')
 
 const picker = ref<HTMLInputElement>()
 const over = ref(false)
@@ -62,8 +64,10 @@ async function removeFile(id: ID, name: string) {
         @change="add(($event.target as HTMLInputElement).files); ($event.target as HTMLInputElement).value = ''">
     </div>
     <div class="card docs" :class="{ over }" @dragover.prevent="over = true" @dragleave.self="over = false" @drop.prevent="over = false; add($event.dataTransfer?.files)">
-      <component :is="r.kind === 'MD' ? 'NuxtLink' : 'a'" v-for="r in rows" :key="r.id" class="drow"
-        :to="r.kind === 'MD' ? r.to : undefined" :href="r.kind === 'MD' ? undefined : r.to" :target="r.kind === 'MD' ? undefined : '_blank'">
+      <!-- Notes open on their page; files in the viewer (the href still works for a new tab). -->
+      <component :is="r.kind === 'MD' ? NuxtLink : 'a'" v-for="r in rows" :key="r.id" class="drow"
+        :to="r.kind === 'MD' ? r.to : undefined" :href="r.kind === 'MD' ? undefined : r.to"
+        @click="r.kind !== 'MD' && !$event.ctrlKey && !$event.metaKey && ($event.preventDefault(), view(rows, r.id))">
         <span class="kind big" :class="r.kind">{{ r.kind }}</span>
         <span class="grow dtext">
           <span class="dname truncate">{{ r.name }}</span>
