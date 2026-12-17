@@ -90,3 +90,15 @@ export function useQuickAdd() {
   const kind = useState<QuickKind>('quick-add-kind', () => 'task')
   return { open, kind, show: (k: QuickKind = 'task') => { kind.value = k; open.value = true } }
 }
+
+// The file viewer: one overlay in the layout, opened from any list of files (← → step through it).
+export type ViewDoc = { id: ID; name: string; kind: 'PDF' | 'IMG' | 'MD' }
+export function useDocViewer() {
+  const list = useState<ViewDoc[]>('doc-viewer-list', () => [])
+  const at = useState('doc-viewer-at', () => -1)
+  return {
+    list, at,
+    view: (docs: ViewDoc[], id: ID) => { list.value = docs.filter((d) => d.kind !== 'MD'); at.value = list.value.findIndex((d) => d.id === id) },
+    close: () => { at.value = -1 },
+  }
+}

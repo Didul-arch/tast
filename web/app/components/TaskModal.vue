@@ -66,6 +66,7 @@ const docs = computed(() => [
   ...rootNotes.value.map((n) => ({ key: `n:${n.id}`, id: n.id, name: n.title, kind: 'MD' as const })),
   ...rootFiles.value.map((f) => ({ key: `f:${f.id}`, id: f.id, name: f.name, kind: docKind(f.mime) })),
 ])
+const { view } = useDocViewer()
 const linked = computed(() => docs.value.filter((d) => (d.kind === 'MD' ? noteIds.value : fileIds.value).includes(d.id)))
 const docOptions = computed(() => docs.value.filter((d) => !linked.value.includes(d)))
 function addBlocker(e: Event) {
@@ -302,7 +303,8 @@ async function remove() {
             <p v-if="!linked.length" class="phint">No files linked yet.</p>
             <div v-for="d in linked" :key="d.key" class="prow-item doc">
               <span class="kind" :class="d.kind">{{ d.kind }}</span>
-              <a :href="d.kind === 'MD' ? `/notes/${d.id}` : `/api/files/${d.id}`" :target="d.kind === 'MD' ? undefined : '_blank'" class="truncate grow">{{ d.name }}</a>
+              <NuxtLink v-if="d.kind === 'MD'" :to="`/notes/${d.id}`" class="truncate grow">{{ d.name }}</NuxtLink>
+              <a v-else :href="`/api/files/${d.id}`" class="truncate grow" @click="!$event.ctrlKey && !$event.metaKey && ($event.preventDefault(), view(linked, d.id))">{{ d.name }}</a>
               <button type="button" :aria-label="`Unlink ${d.name}`" @click="unlink(d)"><Icon name="x" :size="16" /></button>
             </div>
             <select v-if="linking" class="select psel" autofocus aria-label="Link a project document" @change="linkDoc" @blur="linking = false">
