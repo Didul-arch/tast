@@ -27,6 +27,16 @@ const statusOf = (t: Task) => statuses.value.find((s) => s.id === t.status_id)
 // Titles of the blockers a task still waits for (blockers can sit in another sub-project).
 const waitingOn = (t: Task) => t.blocked_by.map((b) => tasks.value.find((x) => x.id === b)).filter((b) => b && !b.done).map((b) => b!.title)
 
+// Owners can delete a project or sub-project; its tasks, notes and files go with it.
+async function removeProject() {
+  const p = project.value!
+  const what = isSub.value ? `the sub-project "${p.name}"` : `"${p.name}" and all its sub-projects`
+  if (!confirm(`Delete ${what}? Its tasks, notes and files are deleted too. This can't be undone.`)) return
+  await api(`/api/projects/${p.id}`, { method: 'DELETE' })
+  await refreshShell()
+  await navigateTo(parent.value ? `/projects/${parent.value.id}` : '/')
+}
+
 const refreshAll = () => Promise.all([refreshProject(), refreshTasks(), refreshNotes(), refreshFiles(), refreshMembers(), refreshActivity()])
 usePolling(refreshAll)
 
@@ -147,6 +157,8 @@ const subSummary = (all: Task[]) => {
       <h1 class="h1 grow truncate">{{ project.name }}</h1>
       <AvatarStack class="desktop-only" :members="members" size="lg" />
       <button class="btn btn-lg share desktop-only" type="button" @click="share = true"><Icon name="userPlus" :size="17" />Share</button>
+      <button v-if="project.role === 'owner'" class="btn btn-lg pdel" type="button" :title="isSub ? 'Delete sub-project' : 'Delete project'"
+        :aria-label="isSub ? 'Delete sub-project' : 'Delete project'" @click="removeProject"><Icon name="trash" :size="17" /></button>
     </header>
 
     <textarea v-if="editingDesc" v-model="desc" class="input descedit" rows="2" maxlength="2000" placeholder="What is this project for?" autofocus @blur="saveDesc" @keydown.enter.exact.prevent="saveDesc" />
@@ -341,4 +353,6 @@ const subSummary = (all: Task[]) => {
   .d-hidden { display: block; }
   .act { margin-top: 0; }
 }
+.pdel { width: 44px; padding: 0; justify-content: center; color: var(--muted); }
+.pdel:hover { color: var(--warn-text); }
 </style>
